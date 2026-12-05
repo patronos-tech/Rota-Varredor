@@ -19,6 +19,8 @@ object OsmService {
     private const val UA = "RotaVarredor/2.0 (github.com/patronos-tech/Rota-Varredor)"
     private val OVERPASS = listOf(
         "https://overpass-api.de/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter",
+        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
         "https://overpass.kumi.systems/api/interpreter"
     )
 
@@ -99,6 +101,22 @@ object OsmService {
         val els = j.optJSONArray("elements") ?: return null
         val ways = (0 until els.length()).map { geometria(els.getJSONObject(it)) }.filter { it.size > 1 }
         return RouteEngine.caminhoNasRuas(ways, a, b)
+    }
+
+    /** Todas as ruas com nome num raio do ponto (para procurar pelo nome digitado). */
+    suspend fun ruasDaRegiao(centro: Ponto, raio: Int = 1600): List<com.example.model.RuaOsm> {
+        val j = overpass("[out:json][timeout:90];way(around:$raio,${centro.lat},${centro.lon})[highway][name];out tags geom;")
+        val els = j.optJSONArray("elements") ?: return emptyList()
+        val grupos = LinkedHashMap<String, MutableList<List<Ponto>>>()
+        for (i in 0 until els.length()) {
+            val w = els.getJSONObject(i)
+            val nome = w.optJSONObject("tags")?.optString("name").orEmpty().trim()
+            val g = geometria(w)
+            if (nome.isBlank() || g.size < 2) continue
+            grupos.getOrPut(nome) { mutableListOf() }.add(g)
+        }
+        return grupos.map { (nome, ways) -> com.example.model.RuaOsm(nome, ways, RouteEngine.normalizar(nome)) }
+            .sortedBy { it.busca }
     }
 
     /** Altitude em metros de cada ponto (para achar as subidas). */

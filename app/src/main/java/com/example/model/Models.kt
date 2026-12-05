@@ -111,8 +111,13 @@ data class Montagem(
     val nome: String? = null,
     val caminho: List<Ponto>? = null,
     val buscando: Boolean = false,
-    val reto: Boolean = false
+    val reto: Boolean = false,
+    /** Rua escolhida pelo nome (todas as partes dela no mapa) */
+    val ruaEscolhida: List<List<Ponto>>? = null
 )
+
+/** Uma rua do mapa da região, com todas as partes que têm o mesmo nome. */
+data class RuaOsm(val nome: String, val ways: List<List<Ponto>>, val busca: String)
 
 data class AvisoGps(
     val status: StatusGpsAlerta,

@@ -274,32 +274,60 @@ object RouteEngine {
     /** Lado da sarjeta para quem anda no sentido da passada. */
     fun ladoDaMao(lado: Int, dir: Int): String = if ((lado == 0) == (dir == 0)) "direita" else "esquerda"
 
-    /** Menor caminho seguindo as ruas de mesmo nome (desenho do OpenStreetMap). */
-    fun caminhoNasRuas(ways: List<List<Ponto>>, a: Ponto, b: Ponto): List<Ponto>? {
+    /** Ponto da rua mais perto do toque (e a distância até ela). */
+    fun pontoNasRuas(p: Ponto, ways: List<List<Ponto>>): Pair<Ponto, Double>? {
+        var melhor: Pair<Ponto, Double>? = null
+        ways.filter { it.size > 1 }.forEach { w ->
+            val pr = Geo.projetar(p, w)
+            if (melhor == null || pr.distancia < melhor!!.second) melhor = pr.ponto to pr.distancia
+        }
+        return melhor
+    }
+
+    /**
+     * Menor caminho seguindo as ruas de mesmo nome (desenho do OpenStreetMap).
+     * Os pontos tocados são "encaixados" no pedaço de rua mais perto, mesmo no meio de um quarteirão.
+     */
+    fun caminhoNasRuas(ways: List<List<Ponto>>, a: Ponto, b: Ponto, maxDist: Double = 80.0): List<Ponto>? {
         val idx = HashMap<String, Int>()
         val nos = ArrayList<Ponto>()
         val viz = ArrayList<MutableList<Pair<Int, Double>>>()
+        val segs = ArrayList<Pair<Int, Int>>()
         fun chave(p: Ponto) = "%.7f,%.7f".format(java.util.Locale.US, p.lat, p.lon)
-        fun no(p: Ponto): Int = idx.getOrPut(chave(p)) { nos.add(p); viz.add(mutableListOf()); nos.size - 1 }
+        fun novoNo(p: Ponto): Int { nos.add(p); viz.add(mutableListOf()); return nos.size - 1 }
+        fun no(p: Ponto): Int = idx.getOrPut(chave(p)) { novoNo(p) }
+        fun ligar(x: Int, y: Int, d: Double) { viz[x].add(y to d); viz[y].add(x to d) }
         ways.forEach { w ->
             for (i in w.indices) {
                 val k = no(w[i])
                 if (i > 0) {
                     val k0 = no(w[i - 1])
-                    val d = Geo.dist(w[i - 1], w[i])
-                    viz[k].add(k0 to d); viz[k0].add(k to d)
+                    if (k0 != k) { ligar(k0, k, Geo.dist(w[i - 1], w[i])); segs.add(k0 to k) }
                 }
             }
         }
-        if (nos.isEmpty()) return null
-        fun maisPerto(p: Ponto): Pair<Int, Double> {
-            var bi = 0; var bd = Double.MAX_VALUE
-            nos.forEachIndexed { i, q -> val d = Geo.dist(p, q); if (d < bd) { bd = d; bi = i } }
-            return bi to bd
+        if (segs.isEmpty()) return null
+        data class Encaixe(val seg: Int, val q: Ponto, val d: Double)
+        fun encaixar(p: Ponto): Encaixe {
+            var best = Encaixe(0, nos[segs[0].first], Double.MAX_VALUE)
+            segs.forEachIndexed { i, (x, y) ->
+                val pr = Geo.projetar(p, listOf(nos[x], nos[y]))
+                if (pr.distancia < best.d) best = Encaixe(i, pr.ponto, pr.distancia)
+            }
+            return best
         }
-        val (s, ds) = maisPerto(a)
-        val (t, dt) = maisPerto(b)
-        if (ds > 60 || dt > 60) return null
+        val ea = encaixar(a)
+        val eb = encaixar(b)
+        if (ea.d > maxDist || eb.d > maxDist) return null
+        fun inserir(e: Encaixe): Int {
+            val n = novoNo(e.q)
+            val (x, y) = segs[e.seg]
+            ligar(n, x, Geo.dist(e.q, nos[x])); ligar(n, y, Geo.dist(e.q, nos[y]))
+            return n
+        }
+        val s = inserir(ea)
+        val t = inserir(eb)
+        if (ea.seg == eb.seg) ligar(s, t, Geo.dist(ea.q, eb.q))
         val dist = DoubleArray(nos.size) { Double.MAX_VALUE }
         val prev = IntArray(nos.size) { -1 }
         dist[s] = 0.0
@@ -318,10 +346,39 @@ object RouteEngine {
         val cam = ArrayList<Ponto>()
         var c = t
         while (c != -1) { cam.add(0, nos[c]); c = prev[c] }
-        if (cam.size < 2) return null
-        // Começa e termina exatamente onde a pessoa tocou
-        cam[0] = Geo.projetar(a, cam).ponto
-        cam[cam.size - 1] = Geo.projetar(b, cam).ponto
-        return cam
+        return if (cam.size >= 2 && Geo.comprimento(cam) > 1.0) cam else null
+    }
+
+    /** A rua inteira: o caminho mais comprido entre as pontas das partes com o mesmo nome. */
+    fun ruaInteira(ways: List<List<Ponto>>): List<Ponto>? {
+        val pontas = ways.filter { it.size > 1 }.flatMap { listOf(it.first(), it.last()) }
+            .distinctBy { "%.6f,%.6f".format(java.util.Locale.US, it.lat, it.lon) }.take(40)
+        var melhor: List<Ponto>? = null
+        var melhorL = 0.0
+        for (i in pontas.indices) for (j in i + 1 until pontas.size) {
+            val c = caminhoNasRuas(ways, pontas[i], pontas[j], 5.0) ?: continue
+            val l = Geo.comprimento(c)
+            if (l > melhorL) { melhorL = l; melhor = c }
+        }
+        return melhor
+    }
+
+    /** Texto sem acento e em minúsculas, para achar a rua pelo nome. */
+    fun normalizar(s: String): String =
+        java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+            .replace(Regex("[^a-z0-9 ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    private val PREFIXOS = Regex("^(rua|r|avenida|av|travessa|tv|alameda|al|praca|estrada|estr|viela|largo) ")
+
+    /** Ruas da região cujo nome bate com o que a pessoa digitou (sem precisar de acento ou de "Rua"). */
+    fun buscarRuas(ruas: List<com.example.model.RuaOsm>, texto: String): List<com.example.model.RuaOsm> {
+        val q = normalizar(texto).replace(PREFIXOS, "")
+        if (q.length < 2) return emptyList()
+        return ruas.filter { it.busca.contains(q) }
+            .sortedWith(compareBy({ !it.busca.replace(PREFIXOS, "").startsWith(q) }, { it.nome }))
+            .take(30)
     }
 }

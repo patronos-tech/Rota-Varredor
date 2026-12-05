@@ -61,6 +61,7 @@ private fun gp(p: Ponto) = GeoPoint(p.lat, p.lon)
 private class EstadoMapa {
     var ultimoEnquadramento: String = ""
     var ultimaSeguida: PontoGps? = null
+    var ultimaRua: String = ""
 }
 
 @SuppressLint("ClickableViewAccessibility")
@@ -186,6 +187,7 @@ private fun desenhar(mv: MapView, d: DadosMapa, eventos: MapEventsOverlay, estad
 
     // Montagem de trecho
     if (d.modo == ModoMapa.MONTAR) {
+        d.montagem.ruaEscolhida?.forEach { w -> mv.overlays.add(linha(w, 0x9938BDF8.toInt(), 14f)) }
         d.montagem.caminho?.let { mv.overlays.add(linha(it, 0xFFF59E0B.toInt(), 8f)) }
         d.montagem.a?.let { mv.overlays.add(marcador(it, icone(ctx, "1", 0xFF16A34A.toInt(), 15))) }
         d.montagem.b?.let { mv.overlays.add(marcador(it, icone(ctx, "2", 0xFFDC2626.toInt(), 15))) }
@@ -219,6 +221,19 @@ private fun desenhar(mv: MapView, d: DadosMapa, eventos: MapEventsOverlay, estad
         }
         if (mv.width > 0 && mv.height > 0) acao() else mv.addOnFirstLayoutListener { _, _, _, _, _ -> acao() }
     }
+
+    // Rua escolhida pelo nome: mostra ela inteira
+    val rua = d.montagem.ruaEscolhida
+    val chaveRua = if (rua != null) "${d.montagem.nome}:${rua.size}" else ""
+    if (rua != null && chaveRua != estado.ultimaRua) {
+        val pts = rua.flatten()
+        if (pts.size >= 2) {
+            val box = BoundingBox.fromGeoPoints(pts.map { gp(it) })
+            val zoom: () -> Unit = { mv.zoomToBoundingBox(box.increaseByScale(1.3f), true) }
+            if (mv.width > 0 && mv.height > 0) zoom() else mv.addOnFirstLayoutListener { _, _, _, _, _ -> zoom() }
+        }
+    }
+    estado.ultimaRua = chaveRua
 
     // Seguir a pessoa durante a varrição
     val pos = d.posicao

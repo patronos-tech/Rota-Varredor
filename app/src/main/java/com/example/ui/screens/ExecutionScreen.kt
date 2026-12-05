@@ -317,23 +317,10 @@ private fun PainelSemTrechos(viewModel: RotaVarredorViewModel, s: SetorEntity, o
 private fun PainelMontagem(viewModel: RotaVarredorViewModel, total: Int) {
     val m by viewModel.montagem.collectAsState()
     var nome by remember(m.caminho) { mutableStateOf(m.nome ?: "") }
+    var buscaAberta by remember { mutableStateOf(false) }
+    val porNome = m.ruaEscolhida != null
     when {
-        m.a == null -> {
-            Text("Novo trecho", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-            Text("1. Toque no COMEÇO do trecho, em cima da rua (onde começa a linha azul da folha).", fontSize = 16.sp)
-        }
-        m.b == null -> {
-            Text(m.nome ?: "Procurando o nome da rua…", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-            Text("2. Agora toque no FIM do trecho, nesta mesma rua.", fontSize = 16.sp)
-        }
-        m.buscando || m.caminho == null -> {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 3.dp)
-                Spacer(Modifier.width(10.dp))
-                Text("Seguindo o desenho da rua…", fontSize = 16.sp)
-            }
-        }
-        else -> {
+        m.caminho != null && !m.buscando -> {
             OutlinedTextField(value = nome, onValueChange = { nome = it }, label = { Text("Nome da rua") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Text(
                 metrosTexto(Geo.comprimento(m.caminho!!)) + if (m.reto) " · não achei a rua no mapa, ficou em linha reta" else "",
@@ -346,11 +333,92 @@ private fun PainelMontagem(viewModel: RotaVarredorViewModel, total: Int) {
                 OutlinedButton(onClick = { viewModel.salvarTrechoMontado(nome, 1) }, modifier = Modifier.weight(1f).height(54.dp)) { Text("Só 1 lado") }
             }
         }
+        m.buscando -> {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 3.dp)
+                Spacer(Modifier.width(10.dp))
+                Text("Seguindo o desenho da rua…", fontSize = 16.sp)
+            }
+        }
+        porNome -> {
+            Text(m.nome ?: "", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+            Text(
+                if (m.a == null) "Toque no COMEÇO do trecho em cima da rua destacada (azul claro), ou use a rua inteira."
+                else "Agora toque no FIM do trecho na rua destacada.",
+                fontSize = 15.sp
+            )
+            Button(onClick = { viewModel.usarRuaInteira() }, colors = ButtonDefaults.buttonColors(containerColor = Laranja), modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                Text("Usar a rua inteira", fontWeight = FontWeight.Bold)
+            }
+        }
+        m.a == null -> {
+            Text("Novo trecho", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+            Text("Digite o nome da rua que está na folha, ou toque no COMEÇO do trecho direto no mapa.", fontSize = 15.sp)
+        }
+        else -> {
+            Text(m.nome ?: "Procurando o nome da rua…", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+            Text("Agora toque no FIM do trecho, nesta mesma rua.", fontSize = 16.sp)
+        }
+    }
+    if (m.caminho == null && !m.buscando) {
+        FilledTonalButton(onClick = { buscaAberta = true; viewModel.carregarRuasDaRegiao() }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+            Icon(Icons.Filled.Search, contentDescription = null); Spacer(Modifier.width(8.dp))
+            Text(if (porNome) "Escolher outra rua" else "Digitar nome da rua", fontWeight = FontWeight.Bold)
+        }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { viewModel.refazerMontagem() }, modifier = Modifier.weight(1f)) { Text("Refazer") }
         Button(onClick = { viewModel.concluirMontagem() }, modifier = Modifier.weight(1f)) { Text("Concluir ($total)") }
     }
+    if (buscaAberta) BuscaRuaDialog(viewModel) { buscaAberta = false }
+}
+
+/** Procurar a rua pelo nome (sem precisar de acento nem de "Rua"). */
+@Composable
+private fun BuscaRuaDialog(viewModel: RotaVarredorViewModel, onFechar: () -> Unit) {
+    val ruas by viewModel.ruasRegiao.collectAsState()
+    val carregando by viewModel.carregandoRuas.collectAsState()
+    var texto by remember { mutableStateOf("") }
+    val achadas = remember(texto, ruas) { viewModel.buscarRuas(texto) }
+    AlertDialog(
+        onDismissRequest = onFechar,
+        title = { Text("Qual rua?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = texto, onValueChange = { texto = it },
+                    label = { Text("Nome da rua (ex.: caraguata)") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth()
+                )
+                when {
+                    carregando -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp)); Text("Baixando as ruas da região…", fontSize = 14.sp)
+                    }
+                    ruas == null -> TextButton(onClick = { viewModel.carregarRuasDaRegiao() }) { Text("Sem internet? Tentar de novo") }
+                    texto.trim().length < 2 -> Text("Digite pelo menos 2 letras.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    achadas.isEmpty() -> Text("Nenhuma rua com esse nome perto do setor.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
+                    achadas.forEach { r ->
+                        Surface(
+                            onClick = { viewModel.escolherRua(r); onFechar() },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                        ) {
+                            Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                Text(r.nome, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text(metrosTexto(r.ways.sumOf { Geo.comprimento(it) }) + " no mapa", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onFechar) { Text("Fechar") } }
+    )
 }
 
 /* ---------- Durante a varrição ---------- */

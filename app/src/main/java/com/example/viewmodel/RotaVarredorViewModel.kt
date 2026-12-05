@@ -79,6 +79,12 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
     private val _aviso = MutableStateFlow(AvisoGps(StatusGpsAlerta.CINZA, "GPS AGUARDANDO", "Procurando sinal de GPS…"))
     val aviso: StateFlow<AvisoGps> = _aviso.asStateFlow()
 
+    private val _ruasRegiao = MutableStateFlow<List<RuaOsm>?>(null)
+    val ruasRegiao: StateFlow<List<RuaOsm>?> = _ruasRegiao.asStateFlow()
+    private val _carregandoRuas = MutableStateFlow(false)
+    val carregandoRuas: StateFlow<Boolean> = _carregandoRuas.asStateFlow()
+    private var ruasDoSetor: String? = null
+
     private val _resultado = MutableStateFlow<HistoricoSessaoEntity?>(null)
     val resultado: StateFlow<HistoricoSessaoEntity?> = _resultado.asStateFlow()
 
@@ -127,12 +133,90 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
     init {
         viewModelScope.launch {
             repository.inicializarSeNecessario()
+            carregarTrechosIniciais()
             localizarCarrinhos()
             completarAltitudes()
         }
         _execucao.value?.let { _setorIdSelecionado.value = it.setorId }
         viewModelScope.launch { posicaoAtual.filterNotNull().collect { acompanhar(it) } }
     }
+
+    /**
+     * Trechos que já vêm prontos no app: as ruas azuis das folhas da Prefeitura,
+     * encaixadas no mapa do OpenStreetMap. Só entram em setor que ainda está sem trechos.
+     */
+    private suspend fun carregarTrechosIniciais(forcar: String? = null): Boolean {
+        val txt = try {
+            app().assets.open("setores_iniciais.json").bufferedReader().use { it.readText() }
+        } catch (e: Exception) {
+            return false
+        }
+        var achou = false
+        try {
+            val raiz = JSONObject(txt)
+            val versao = raiz.optInt("versao", 1)
+            if (forcar == null && prefs.getInt("trechos_iniciais", 0) >= versao) return false
+            val arr = raiz.optJSONArray("setores") ?: return false
+            for (i in 0 until arr.length()) {
+                val so = arr.getJSONObject(i)
+                val codigo = so.getString("codigo")
+                if (forcar != null && forcar != codigo) continue
+                val s = repository.setor(codigo) ?: continue
+                achou = true
+                if (forcar != null || repository.trechosSync(codigo).isEmpty()) {
+                    val lt = so.getJSONArray("trechos")
+                    val novos = (0 until lt.length()).mapNotNull { k ->
+                        val to = lt.getJSONObject(k)
+                        val pa = to.getJSONArray("pts")
+                        val pts = (0 until pa.length()).map { j -> val q = pa.getJSONArray(j); Ponto(q.getDouble(0), q.getDouble(1)) }
+                        if (pts.size < 2) null else novoTrecho(codigo, to.optString("nome", "Trecho ${k + 1}"), pts, to.optInt("lados", 2), k + 1)
+                    }
+                    if (forcar != null) repository.trocarTrechosDoSetor(codigo, novos) else repository.salvarTrechos(novos)
+                }
+                val c = so.optJSONArray("carrinho")
+                if (!s.carrinhoConfirmado && c != null) {
+                    val lat = c.getDouble(0)
+                    val lon = c.getDouble(1)
+                    repository.salvarSetor(
+                        s.copy(
+                            pontoRetiradaLat = lat, pontoRetiradaLon = lon,
+                            pontoDevolucaoLat = if (s.devolucaoSeparada) s.pontoDevolucaoLat else lat,
+                            pontoDevolucaoLon = if (s.devolucaoSeparada) s.pontoDevolucaoLon else lon,
+                            geocodificado = true
+                        )
+                    )
+                }
+            }
+            if (forcar == null) prefs.edit().putInt("trechos_iniciais", versao).apply()
+        } catch (e: Exception) {
+        }
+        return achou
+    }
+
+    /** Volta os trechos do setor para os da folha da Prefeitura que vêm no app. */
+    fun restaurarTrechosDaFolha() {
+        val s = setorAtivo.value ?: return
+        if (_execucao.value != null) return avisar("Encerre a varrição antes.")
+        viewModelScope.launch {
+            if (carregarTrechosIniciais(s.id)) {
+                avisar("Trechos da folha restaurados.")
+                completarAltitudes()
+            } else avisar("Este setor não tem trechos da folha no app.")
+        }
+    }
+
+    fun temTrechosDaFolha(id: String) = id == RotaVarredorRepository.SETOR_0091 || id == RotaVarredorRepository.SETOR_0033
+
+    private fun novoTrecho(setorId: String, nome: String, pts: List<Ponto>, lados: Int, ordem: Int) = TrechoEntity(
+        id = UUID.randomUUID().toString(), ruaId = nome, setorId = setorId, nomeRua = nome,
+        ordemPlanejada = ordem,
+        pontoInicialLat = pts.first().lat, pontoInicialLon = pts.first().lon,
+        pontoFinalLat = pts.last().lat, pontoFinalLon = pts.last().lon,
+        numInicialEstimado = 0, numFinalEstimado = 0,
+        distanciaEstimadaMetros = Geo.comprimento(pts),
+        geometriaJson = Geo.paraJson(pts),
+        lados = lados.coerceIn(1, 2)
+    )
 
     /* ---------- Utilidades ---------- */
     private fun app() = getApplication<Application>()
@@ -359,8 +443,64 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    /** Baixa (uma vez por setor) a lista de ruas da região, para procurar pelo nome. */
+    fun carregarRuasDaRegiao() {
+        val s = setorAtivo.value ?: return
+        if ((ruasDoSetor == s.id && _ruasRegiao.value != null) || _carregandoRuas.value) return
+        _carregandoRuas.value = true
+        viewModelScope.launch {
+            val pts = trechos.value.flatMap { it.pontos() }
+            val centro = if (pts.isNotEmpty()) Ponto(pts.map { it.lat }.average(), pts.map { it.lon }.average()) else carrinho(s)
+            val r = try { OsmService.ruasDaRegiao(centro) } catch (e: Exception) { null }
+            _carregandoRuas.value = false
+            if (r == null) {
+                avisar("Sem internet para baixar as ruas. Tente de novo.")
+                return@launch
+            }
+            _ruasRegiao.value = r
+            ruasDoSetor = s.id
+        }
+    }
+
+    fun buscarRuas(texto: String): List<RuaOsm> = RouteEngine.buscarRuas(_ruasRegiao.value ?: emptyList(), texto)
+
+    /** A pessoa escolheu a rua pelo nome: ela fica destacada e os toques "grudam" nela. */
+    fun escolherRua(r: RuaOsm) {
+        _modoMapa.value = ModoMapa.MONTAR
+        _montagem.value = Montagem(nome = r.nome, ruaEscolhida = r.ways)
+    }
+
+    fun usarRuaInteira() {
+        val m = _montagem.value
+        val ways = m.ruaEscolhida ?: return
+        viewModelScope.launch {
+            val cam = withContext(Dispatchers.Default) { RouteEngine.ruaInteira(ways) }
+            if (cam == null) {
+                avisar("Não consegui juntar essa rua. Toque no começo e no fim.")
+                return@launch
+            }
+            _montagem.value = m.copy(a = cam.first(), b = cam.last(), caminho = cam, reto = false, buscando = false)
+        }
+    }
+
     private fun toqueMontagem(p: Ponto) {
         val m = _montagem.value
+        val rua = m.ruaEscolhida
+        if (rua != null) {
+            val enc = RouteEngine.pontoNasRuas(p, rua)
+            if (enc == null || enc.second > 80) {
+                avisar("Toque em cima da rua destacada em azul claro.")
+                return
+            }
+            val aRua = m.a
+            if (aRua == null || m.caminho != null) {
+                _montagem.value = Montagem(nome = m.nome, ruaEscolhida = rua, a = enc.first)
+            } else {
+                val cam = RouteEngine.caminhoNasRuas(rua, aRua, enc.first)
+                _montagem.value = m.copy(b = enc.first, caminho = cam ?: listOf(aRua, enc.first), reto = cam == null)
+            }
+            return
+        }
         val a0 = m.a
         if (a0 == null || m.caminho != null) {
             _montagem.value = Montagem(a = p)

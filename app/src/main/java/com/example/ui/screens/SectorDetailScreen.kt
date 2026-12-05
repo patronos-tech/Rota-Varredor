@@ -63,6 +63,7 @@ fun SectorDetailScreen(
     var dialogoNovo by remember { mutableStateOf(false) }
     var dialogoApagar by remember { mutableStateOf(false) }
     var dialogoEndereco by remember { mutableStateOf(false) }
+    var dialogoRestaurar by remember { mutableStateOf(false) }
 
     val hoje = viewModel.diaDeHoje()
     val s = setor
@@ -169,6 +170,7 @@ fun SectorDetailScreen(
 
             // Ações
             item {
+                Column {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { viewModel.iniciarMontagem(); onNavegarParaExecucao() }, enabled = execucao == null, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
                         Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Montar trechos", fontSize = 13.sp)
@@ -177,12 +179,20 @@ fun SectorDetailScreen(
                         Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Zerar", fontSize = 13.sp)
                     }
                 }
+                if (viewModel.temTrechosDaFolha(s.id)) {
+                    TextButton(onClick = { dialogoRestaurar = true }, enabled = execucao == null) {
+                        Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp))
+                        Text("Voltar aos trechos da folha da Prefeitura", fontSize = 13.sp)
+                    }
+                }
+                }
             }
 
             // Folha da Prefeitura
             val folhas = folhasDoSetor(s.folhas)
             if (folhas.isNotEmpty()) {
                 item {
+                    Column {
                     Text("Folha da Prefeitura", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -198,6 +208,7 @@ fun SectorDetailScreen(
                                     .clickable { folhaAberta = f }
                             )
                         }
+                    }
                     }
                 }
             }
@@ -266,10 +277,12 @@ fun SectorDetailScreen(
             }
 
             item {
+                Column {
                 TextButton(onClick = { dialogoApagar = true }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                     Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Apagar este setor")
                 }
                 Spacer(Modifier.height(30.dp))
+                }
             }
         }
     }
@@ -370,6 +383,16 @@ fun SectorDetailScreen(
             text = { OutlinedTextField(value = endereco, onValueChange = { endereco = it }, label = { Text("Rua, número, bairro") }) },
             confirmButton = { Button(onClick = { viewModel.buscarEnderecoCarrinho(endereco); dialogoEndereco = false }) { Text("Buscar") } },
             dismissButton = { TextButton(onClick = { dialogoEndereco = false }) { Text("Cancelar") } }
+        )
+    }
+
+    if (dialogoRestaurar && s != null) {
+        AlertDialog(
+            onDismissRequest = { dialogoRestaurar = false },
+            title = { Text("Voltar aos trechos da folha?") },
+            text = { Text("Os trechos de ${s.codigo} vão ser trocados pelos que vêm no app (as ruas azuis da folha da Prefeitura). Trechos que você montou serão apagados.") },
+            confirmButton = { Button(onClick = { viewModel.restaurarTrechosDaFolha(); dialogoRestaurar = false }) { Text("Trocar") } },
+            dismissButton = { TextButton(onClick = { dialogoRestaurar = false }) { Text("Cancelar") } }
         )
     }
 
