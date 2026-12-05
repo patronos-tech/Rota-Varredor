@@ -22,14 +22,19 @@ buscas = {
  "0091": ["Rua Tucuxi, São Paulo", "Rua Calimum, São Paulo", "Rua Caraguatá, São Paulo", "Avenida Campanella, São Paulo", "Shopping Metrô Itaquera"],
  "0033": ["Rua Charles Manguin, São Paulo", "Rua Castelo de Paiva, São Paulo", "Rua Douro Litoral, São Paulo", "Rua Cláudio Basto, São Paulo", "Rua Pão de Açúcar, Jardim Marília, São Paulo"],
 }
-geo = {k: {q: nominatim(q) for q in v} for k, v in buscas.items()}
-json.dump(geo, open("geocode.json", "w"), ensure_ascii=False, indent=1)
+import os
+geo = json.load(open("geocode.json"))
+geo = {k: v for k, v in geo.items() if os.path.getsize(f"ruas_{k}.json") < 1000}
 for k, qs in geo.items():
     pts = [r[0] for r in qs.values() if r and "lat" in r[0]]
     # centro = mediana para ignorar resultado errado
     pts.sort(key=lambda p: p["lat"]); lat = pts[len(pts)//2]["lat"]
     pts.sort(key=lambda p: p["lon"]); lon = pts[len(pts)//2]["lon"]
     q = f'[out:json][timeout:170];way(around:1600,{lat},{lon})[highway][name];out tags geom;'
-    r = overpass(q)
+    r = {"elements": []}
+    for tentativa in range(4):
+        r = overpass(q)
+        if r.get("elements"): break
+        time.sleep(30)
     print(k, lat, lon, len(r.get("elements", [])))
     json.dump({"centro": [lat, lon], "ways": [{"id": w["id"], "nome": w["tags"].get("name"), "tipo": w["tags"].get("highway"), "geom": [[n["lat"], n["lon"]] for n in w.get("geometry", [])]} for w in r.get("elements", [])]}, open(f"ruas_{k}.json", "w"), ensure_ascii=False)
