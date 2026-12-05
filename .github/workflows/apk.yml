@@ -1,0 +1,68 @@
+name: Gerar APK
+
+on:
+  push:
+    branches: [ main, apk-nativo ]
+    paths-ignore: [ '**.md' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # Chave de assinatura guardada no cache do GitHub (não fica no código)
+      - name: Recuperar chave de assinatura
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: assinatura-rota-varredor-v1
+
+      - name: Criar chave (só na primeira vez)
+        run: |
+          if [ ! -f ~/.android/debug.keystore ]; then
+            mkdir -p ~/.android
+            keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 12000 -dname "CN=Rota Varredor,O=Patronos,C=BR"
+          fi
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Compilar APK
+        run: gradle :app:assembleRelease --no-configuration-cache --stacktrace
+
+      - name: Preparar arquivo
+        run: cp app/build/outputs/apk/release/app-release.apk RotaVarredor.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RotaVarredor-apk
+          path: RotaVarredor.apk
+
+      - name: Publicar para baixar no celular
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: Rota Varredor 2.0.${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          files: RotaVarredor.apk
+          body: |
+            Para instalar: baixe o **RotaVarredor.apk** aqui embaixo no celular, abra o arquivo e toque em **Instalar**.
+            Se o Android avisar sobre "fontes desconhecidas", permita a instalação para o navegador ou para o app de arquivos.
