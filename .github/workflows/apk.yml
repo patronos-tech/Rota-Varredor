@@ -3,7 +3,6 @@ name: Gerar APK
 on:
   push:
     branches: [ main, apk-nativo ]
-    paths-ignore: [ '**.md' ]
   workflow_dispatch:
 
 permissions:
