@@ -1,0 +1,105 @@
+{
+ "0091": {
+  "Rua Tucuxi, São Paulo": [
+   {
+    "lat": -23.5378669,
+    "lon": -46.4688449,
+    "nome": "Rua Tucuxi, Cidade Antônio Estêvão de Carvalho, Itaquera, São Paulo, Região Sudeste, 03694-090, Brasil"
+   },
+   {
+    "lat": -23.5404189,
+    "lon": -46.4744595,
+    "nome": "Rua Pacaraná, Parque das Paineiras, Artur Alvim, São Paulo, Região Sudeste, 08220-110, Brasil"
+   }
+  ],
+  "Rua Calimum, São Paulo": [],
+  "Rua Caraguatá, São Paulo": [
+   {
+    "lat": -22.7817953,
+    "lon": -47.1788918,
+    "nome": "Rua Caraguatá, Residencial Yucatan, Parque Bom Retiro, Paulínia, São Paulo, Região Sudeste, 13142-300, Brasil"
+   },
+   {
+    "lat": -22.7818405,
+    "lon": -47.1791401,
+    "nome": "Rua Caraguatá, Residencial Terras da Fazenda, Residencial Yucatan, Parque Bom Retiro, Paulínia, São Paulo, Região Sudeste, 13142-300, Brasil"
+   },
+   {
+    "lat": -23.7803953,
+    "lon": -45.5640262,
+    "nome": "Rua Caraguatá, Maresias, São Sebastião, São Paulo, Região Sudeste, 11628-569, Brasil"
+   }
+  ],
+  "Avenida Campanella, São Paulo": [
+   {
+    "lat": -23.5331983,
+    "lon": -46.4629001,
+    "nome": "Avenida Campanella, Cidade Antônio Estêvão de Carvalho, Itaquera, São Paulo, Região Sudeste, 08225-410, Brasil"
+   },
+   {
+    "lat": -23.5367362,
+    "lon": -46.4725532,
+    "nome": "Avenida Campanella, Cidade Antônio Estêvão de Carvalho, Itaquera, São Paulo, Região Sudeste, 03694-090, Brasil"
+   },
+   {
+    "lat": -23.534444,
+    "lon": -46.4564282,
+    "nome": "Avenida Campanella, Vila Campanela São Paulo, Itaquera, São Paulo, Região Sudeste, 08220-490, Brasil"
+   }
+  ],
+  "Shopping Metrô Itaquera": [
+   {
+    "lat": -23.5407528,
+    "lon": -46.4705331,
+    "nome": "Shopping Metrô Itaquera, Rua Engenheiro Sidney Aparecido de Moraes, Cidade Antônio Estêvão de Carvalho, Itaquera, São Paulo, Região Sudeste, 08295-005, Brasil"
+   }
+  ]
+ },
+ "0033": {
+  "Rua Charles Manguin, São Paulo": [
+   {
+    "lat": -23.5628016,
+    "lon": -46.4965461,
+    "nome": "Rua Charles Manguin, Jardim Marília, Cidade Líder, São Paulo, Região Sudeste, 03579-160, Brasil"
+   }
+  ],
+  "Rua Castelo de Paiva, São Paulo": [
+   {
+    "lat": -23.5576983,
+    "lon": -46.4963137,
+    "nome": "Rua Castelo de Paiva, Jardim Brasília, Cidade Líder, São Paulo, Região Sudeste, 03583-040, Brasil"
+   }
+  ],
+  "Rua Douro Litoral, São Paulo": [
+   {
+    "lat": -23.5584296,
+    "lon": -46.496611,
+    "nome": "Rua Douro Litoral, Jardim Marília, Cidade Líder, São Paulo, Região Sudeste, 03583-040, Brasil"
+   }
+  ],
+  "Rua Cláudio Basto, São Paulo": [
+   {
+    "lat": -23.5585102,
+    "lon": -46.4985913,
+    "nome": "Rua Cláudio Basto, Jardim Marília, Cidade Líder, São Paulo, Região Sudeste, 03582-110, Brasil"
+   },
+   {
+    "lat": -23.5572225,
+    "lon": -46.4978161,
+    "nome": "Rua Cláudio Basto, Jardim Brasília, Cidade Líder, São Paulo, Região Sudeste, 03583-040, Brasil"
+   }
+  ],
+  "Rua Pão de Açúcar, Jardim Marília, São Paulo": [
+   {
+    "lat": -23.5642934,
+    "lon": -46.4950996,
+    "nome": "Rua Pão de Açucar, Jardim Marília, Cidade Líder, São Paulo, Região Sudeste, 03579-000, Brasil"
+   },
+   {
+    "lat": -23.5642937,
+    "lon": -46.4970721,
+    "nome": "Rua Pão de Açucar, Jardim Marília, Cidade Líder, São Paulo, Região Sudeste, 03579-120, Brasil"
+   }
+  ]
+ }
+}
