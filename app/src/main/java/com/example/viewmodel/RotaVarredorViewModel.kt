@@ -1,269 +1,830 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.content.Context
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.*
 import com.example.model.*
 import com.example.service.AnalyticsLearningService
+import com.example.service.Geo
 import com.example.service.GpsTrackerManager
-import com.example.service.LocationMatcher
-import com.example.service.RoutingOptimizer
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import com.example.service.OsmService
+import com.example.service.RouteEngine
+import com.example.service.ladosPendentes
+import com.example.service.pontos
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Calendar
+import java.util.UUID
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class RotaVarredorViewModel(application: Application) : AndroidViewModel(application) {
 
     private val db = AppDatabase.getInstance(application)
     private val repository = RotaVarredorRepository(db)
     val gpsManager = GpsTrackerManager(application)
+    private val prefs = application.getSharedPreferences("rota_varredor", Context.MODE_PRIVATE)
 
-    val todosSetores = repository.todosSetores.stateIn(
-        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
-    )
+    val todosSetores = repository.todosSetores.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    private val _setorIdSelecionado = MutableStateFlow("setor_demo_centro_01")
+    private val _setorIdSelecionado = MutableStateFlow(prefs.getString("setor", null) ?: setorDoDiaPadrao())
     val setorIdSelecionado: StateFlow<String> = _setorIdSelecionado.asStateFlow()
 
     val setorAtivo: StateFlow<SetorEntity?> = combine(todosSetores, _setorIdSelecionado) { setores, id ->
         setores.find { it.id == id } ?: setores.firstOrNull()
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    val ruas = _setorIdSelecionado.flatMapLatest { id ->
-        repository.getRuas(id)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val idEfetivo = setorAtivo.map { it?.id ?: _setorIdSelecionado.value }.distinctUntilChanged()
 
-    val trechos = _setorIdSelecionado.flatMapLatest { id ->
-        repository.getTrechos(id)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val execucoes = _setorIdSelecionado.flatMapLatest { id ->
-        repository.getExecucoes(id)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val ocorrencias = _setorIdSelecionado.flatMapLatest { id ->
-        repository.getOcorrencias(id)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val pausas = _setorIdSelecionado.flatMapLatest { id ->
-        repository.getPausas(id)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val historicoSessoes = repository.historicoSessoes.stateIn(
-        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
-    )
-
-    val pendingSyncCount = repository.pendingSyncCount.stateIn(
-        viewModelScope, SharingStarted.WhileSubscribed(5000), 0
-    )
+    val trechos = idEfetivo.flatMapLatest { repository.getTrechos(it) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val execucoes = idEfetivo.flatMapLatest { repository.getExecucoes(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val ocorrencias = idEfetivo.flatMapLatest { repository.getOcorrencias(it) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val pausas = idEfetivo.flatMapLatest { repository.getPausas(it) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val historicoSessoes = repository.historicoSessoes
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val pendingSyncCount = repository.pendingSyncCount
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val posicaoAtual = gpsManager.posicaoAtual
     val modoSimulador = gpsManager.modoSimulador
 
-    // Trecho em execução ou próximo a executar
-    val trechoAtivo: StateFlow<TrechoEntity?> = trechos.map { lista ->
-        lista.find { it.status == StatusTrecho.EM_EXECUCAO }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    val emPausa: StateFlow<Boolean> = pausas.map { l -> l.any { it.horaFim == null } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    val proximoTrechoSugerido: StateFlow<TrechoEntity?> = trechos.map { lista ->
-        lista.find { it.status == StatusTrecho.EM_EXECUCAO }
-            ?: lista.find { it.status == StatusTrecho.PENDENTE }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    /* ---------- Estado do mapa e da rota ---------- */
+    private val _modoMapa = MutableStateFlow(ModoMapa.VER)
+    val modoMapa: StateFlow<ModoMapa> = _modoMapa.asStateFlow()
 
-    // Status do Alerta GPS em tempo real (VERDE, AMARELO, VERMELHO, CINZA)
-    val statusGpsInfo: StateFlow<Pair<StatusGpsAlerta, Double>> = combine(
-        posicaoAtual, trechoAtivo, proximoTrechoSugerido
-    ) { pos, ativo, proximo ->
-        LocationMatcher.avaliarStatusGps(pos, ativo, proximo)
-    }.stateIn(
-        viewModelScope, SharingStarted.WhileSubscribed(5000),
-        Pair(StatusGpsAlerta.CINZA, 0.0)
-    )
+    private val _montagem = MutableStateFlow(Montagem())
+    val montagem: StateFlow<Montagem> = _montagem.asStateFlow()
 
-    val emPausa: StateFlow<Boolean> = pausas.map { lista ->
-        lista.any { it.horaFim == null }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    private val _execucao = MutableStateFlow(carregarExecucao())
+    val execucao: StateFlow<ExecucaoRota?> = _execucao.asStateFlow()
 
-    // Cronômetro da sessão e do trecho ativo
-    private val _tempoTrechoSegundos = MutableStateFlow(0L)
-    val tempoTrechoSegundos: StateFlow<Long> = _tempoTrechoSegundos.asStateFlow()
+    private val _aviso = MutableStateFlow(AvisoGps(StatusGpsAlerta.CINZA, "GPS AGUARDANDO", "Procurando sinal de GPS…"))
+    val aviso: StateFlow<AvisoGps> = _aviso.asStateFlow()
 
-    private val _distanciaSessaoMetros = MutableStateFlow(0.0)
-    val distanciaSessaoMetros: StateFlow<Double> = _distanciaSessaoMetros.asStateFlow()
+    private val _resultado = MutableStateFlow<HistoricoSessaoEntity?>(null)
+    val resultado: StateFlow<HistoricoSessaoEntity?> = _resultado.asStateFlow()
 
-    private var timerJob: Job? = null
+    private val _concluirSozinho = MutableStateFlow(prefs.getBoolean("auto", true))
+    val concluirSozinho: StateFlow<Boolean> = _concluirSozinho.asStateFlow()
 
-    // Resumo e Métricas
-    val resumoSetor: StateFlow<ResumoSetor> = combine(
-        trechos, execucoes, ocorrencias, pausas
-    ) { listTrechos, listExec, listOcorr, listPausas ->
-        val total = listTrechos.size
-        val concluidos = listTrechos.count { it.status == StatusTrecho.CONCLUIDO }
-        val pendentes = total - concluidos
-        val pct = if (total > 0) (concluidos.toFloat() / total) * 100f else 0f
-        val distTotal = listExec.sumOf { it.distanciaPercorridaMetros }
-        val tempoTotal = listExec.sumOf { it.duracaoSegundos }
+    private val _calculando = MutableStateFlow(false)
+    val calculando: StateFlow<Boolean> = _calculando.asStateFlow()
 
+    /** Prévia da rota (ordem das ruas) para o setor escolhido. */
+    val plano: StateFlow<PlanoRota?> = combine(setorAtivo, trechos) { s, t -> s to t }
+        .mapLatest { (s, t) ->
+            if (s == null || t.isEmpty()) null else withContext(Dispatchers.Default) {
+                val o = origem(s)
+                val d = destino(s)
+                val seq = RouteEngine.otimizar(t, o, d)
+                RouteEngine.resumo(seq, t, o, d)
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val resumoSetor: StateFlow<ResumoSetor> = combine(trechos, execucoes, ocorrencias, pausas) { lt, le, lo, lp ->
+        val totalLados = lt.sumOf { it.lados.coerceIn(1, 2) }
+        val feitos = totalLados - lt.sumOf { it.ladosPendentes() }
         ResumoSetor(
-            totalTrechos = total,
-            trechosConcluidos = concluidos,
-            trechosPendentes = pendentes,
-            percentualConcluido = pct,
-            distanciaTotalMetros = distTotal,
-            tempoTotalSegundos = tempoTotal,
-            totalOcorrencias = listOcorr.size,
-            totalPausas = listPausas.size
+            totalTrechos = totalLados,
+            trechosConcluidos = feitos,
+            trechosPendentes = totalLados - feitos,
+            percentualConcluido = if (totalLados > 0) feitos * 100f / totalLados else 0f,
+            distanciaTotalMetros = le.sumOf { it.distanciaPercorridaMetros },
+            tempoTotalSegundos = le.sumOf { it.duracaoSegundos },
+            totalOcorrencias = lo.size,
+            totalPausas = lp.size
         )
-    }.stateIn(
-        viewModelScope, SharingStarted.WhileSubscribed(5000),
-        ResumoSetor(8, 0, 8, 0f, 0.0, 0L, 0, 0)
-    )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ResumoSetor(0, 0, 0, 0f, 0.0, 0L, 0, 0))
 
-    val estatisticasRuas: StateFlow<List<EstatisticaRua>> = combine(
-        trechos, execucoes
-    ) { t, e ->
+    val estatisticasRuas: StateFlow<List<EstatisticaRua>> = combine(trechos, execucoes) { t, e ->
         AnalyticsLearningService.gerarEstatisticasPorRua(t, e)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val sugestoesAprendizado: StateFlow<List<SugestaoAprendizado>> = combine(
-        historicoSessoes, execucoes
-    ) { h, e ->
+    val sugestoesAprendizado: StateFlow<List<SugestaoAprendizado>> = combine(historicoSessoes, execucoes) { h, e ->
         AnalyticsLearningService.gerarSugestoesAprendizado(h, e)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private var ultimaPos: PontoGps? = null
+
     init {
         viewModelScope.launch {
-            repository.inicializarDadosDemoSeNecessario()
+            repository.inicializarSeNecessario()
+            localizarCarrinhos()
+            completarAltitudes()
         }
-        startTimer()
+        _execucao.value?.let { _setorIdSelecionado.value = it.setorId }
+        viewModelScope.launch { posicaoAtual.filterNotNull().collect { acompanhar(it) } }
     }
 
-    private fun startTimer() {
-        timerJob?.cancel()
-        timerJob = viewModelScope.launch {
-            while (true) {
-                delay(1000)
-                if (trechoAtivo.value != null && !emPausa.value) {
-                    _tempoTrechoSegundos.value += 1
-                }
+    /* ---------- Utilidades ---------- */
+    private fun app() = getApplication<Application>()
+
+    fun avisar(msg: String) = Toast.makeText(app(), msg, Toast.LENGTH_SHORT).show()
+
+    private fun vibrar(vararg padrao: Long) {
+        try {
+            val v: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (app().getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+            } else {
+                app().getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
             }
+            val p = longArrayOf(0L) + padrao
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                v?.vibrate(VibrationEffect.createWaveform(p, -1))
+            } else {
+                v?.vibrate(p, -1)
+            }
+        } catch (e: Exception) {
         }
     }
 
+    private fun hoje(): String {
+        val c = Calendar.getInstance()
+        return "%04d-%02d-%02d".format(c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH))
+    }
+
+    private fun setorDoDiaPadrao(): String =
+        when (Calendar.getInstance().get(Calendar.DAY_OF_WEEK) - 1) {
+            1, 4 -> RotaVarredorRepository.SETOR_0033
+            else -> RotaVarredorRepository.SETOR_0091
+        }
+
+    fun diaDeHoje(): Int = Calendar.getInstance().get(Calendar.DAY_OF_WEEK) - 1
+
+    fun carrinho(s: SetorEntity) = Ponto(s.pontoRetiradaLat, s.pontoRetiradaLon)
+    fun devolucao(s: SetorEntity) =
+        if (s.devolucaoSeparada) Ponto(s.pontoDevolucaoLat, s.pontoDevolucaoLon) else carrinho(s)
+
+    private fun origem(s: SetorEntity) = RouteEngine.Local(carrinho(s), s.elevCarrinho)
+    private fun destino(s: SetorEntity) =
+        if (s.devolucaoSeparada) RouteEngine.Local(devolucao(s), s.elevDevolucao) else origem(s)
+
+    private fun ponto(p: PontoGps) = Ponto(p.lat, p.lon)
+
+    /* ---------- Setor ---------- */
     fun selecionarSetor(id: String) {
+        if (_execucao.value != null && _execucao.value?.setorId != id) {
+            avisar("Encerre a varrição atual antes de trocar de setor.")
+            return
+        }
         _setorIdSelecionado.value = id
+        prefs.edit().putString("setor", id).apply()
+        _modoMapa.value = ModoMapa.VER
+        _montagem.value = Montagem()
     }
 
-    fun iniciarTrecho(trecho: TrechoEntity, numeroInicial: Int) {
+    fun permissaoConcedida() = gpsManager.iniciarGpsReal()
+
+    fun alternarModoSimulador(simulador: Boolean) {
+        gpsManager.setModoSimulador(simulador)
+        if (simulador) {
+            val s = setorAtivo.value ?: return
+            if (posicaoAtual.value == null) gpsManager.setPosicaoManual(carrinho(s))
+        }
+    }
+
+    fun alternarConcluirSozinho(v: Boolean) {
+        _concluirSozinho.value = v
+        prefs.edit().putBoolean("auto", v).apply()
+    }
+
+    private suspend fun localizarCarrinhos() {
+        repository.setoresSync().filter { !it.carrinhoConfirmado && !it.geocodificado && it.enderecoCarrinho.isNotBlank() }
+            .forEach { s ->
+                val p = OsmService.geocodificar(s.enderecoCarrinho) ?: return@forEach
+                repository.salvarSetor(
+                    s.copy(
+                        pontoRetiradaLat = p.lat, pontoRetiradaLon = p.lon,
+                        pontoDevolucaoLat = if (s.devolucaoSeparada) s.pontoDevolucaoLat else p.lat,
+                        pontoDevolucaoLon = if (s.devolucaoSeparada) s.pontoDevolucaoLon else p.lon,
+                        geocodificado = true
+                    )
+                )
+            }
+    }
+
+    fun buscarEnderecoCarrinho(endereco: String) {
+        val s = setorAtivo.value ?: return
         viewModelScope.launch {
-            _tempoTrechoSegundos.value = 0L
-            repository.iniciarTrecho(trecho, numeroInicial, posicaoAtual.value)
-            // Se em simulador, coloca gari no início da rua
-            if (modoSimulador.value) {
-                gpsManager.simularEntrarNaRua(trecho)
+            val p = OsmService.geocodificar(endereco)
+            if (p == null) {
+                avisar("Não achei esse endereço. Marque o ponto no mapa.")
+                return@launch
+            }
+            repository.salvarSetor(
+                s.copy(
+                    enderecoCarrinho = endereco, pontoRetiradaLat = p.lat, pontoRetiradaLon = p.lon,
+                    pontoDevolucaoLat = if (s.devolucaoSeparada) s.pontoDevolucaoLat else p.lat,
+                    pontoDevolucaoLon = if (s.devolucaoSeparada) s.pontoDevolucaoLon else p.lon,
+                    geocodificado = true, elevCarrinho = null
+                )
+            )
+            avisar("Endereço achado. Confira no mapa.")
+        }
+    }
+
+    private suspend fun completarAltitudes() {
+        for (s in repository.setoresSync()) {
+            val pendentes = repository.trechosSync(s.id).filter { it.elevInicio == null || it.elevFim == null }
+            for (t in pendentes) buscarAltitude(t)
+            if (s.elevCarrinho == null && s.carrinhoConfirmado) {
+                OsmService.altitudes(listOf(carrinho(s)))?.let { repository.salvarSetor(s.copy(elevCarrinho = it[0])) }
             }
         }
     }
 
-    fun finalizarTrecho(trecho: TrechoEntity, numeroFinal: Int) {
-        viewModelScope.launch {
-            val duracao = _tempoTrechoSegundos.value
-            val distancia = trecho.distanciaEstimadaMetros
-            _distanciaSessaoMetros.value += distancia
-            repository.finalizarTrecho(trecho, numeroFinal, posicaoAtual.value, distancia, duracao)
-            _tempoTrechoSegundos.value = 0L
-
-            // Preparar próximo trecho no simulador
-            val pendentes = trechos.value.filter { it.id != trecho.id && it.status == StatusTrecho.PENDENTE }
-            val proximo = pendentes.firstOrNull()
-            if (proximo != null && modoSimulador.value) {
-                gpsManager.simularAproximacao(proximo)
-            }
-        }
+    private suspend fun buscarAltitude(t: TrechoEntity) {
+        val pts = t.pontos()
+        val e = OsmService.altitudes(listOf(pts.first(), pts.last())) ?: return
+        repository.salvarTrecho(t.copy(elevInicio = e[0], elevFim = e[1]))
     }
 
-    fun registrarOcorrencia(tipo: TipoOcorrencia, observacao: String) {
+    /** Usa o GPS para marcar onde o carrinho fica. */
+    fun carrinhoAqui(devolucao: Boolean = false) {
+        val s = setorAtivo.value ?: return
+        val p = posicaoAtual.value
+        if (p == null) {
+            avisar("Esperando o GPS… vá para um lugar aberto.")
+            return
+        }
+        salvarPontoCarrinho(s, ponto(p), devolucao)
+    }
+
+    fun marcarCarrinhoNoMapa(devolucao: Boolean = false) {
+        _modoMapa.value = if (devolucao) ModoMapa.DEVOLUCAO else ModoMapa.CARRINHO
+    }
+
+    fun cancelarModo() {
+        _modoMapa.value = ModoMapa.VER
+        _montagem.value = Montagem()
+    }
+
+    private fun salvarPontoCarrinho(s: SetorEntity, p: Ponto, devolucao: Boolean) {
         viewModelScope.launch {
-            val ativo = trechoAtivo.value ?: proximoTrechoSugerido.value
-            repository.registrarOcorrencia(
-                setorId = _setorIdSelecionado.value,
-                trechoId = ativo?.id,
-                nomeRua = ativo?.nomeRua,
-                tipo = tipo,
-                observacao = observacao,
-                gps = posicaoAtual.value
+            val e = OsmService.altitudes(listOf(p))?.firstOrNull()
+            val novo = if (devolucao) {
+                s.copy(devolucaoSeparada = true, pontoDevolucaoLat = p.lat, pontoDevolucaoLon = p.lon, elevDevolucao = e)
+            } else {
+                s.copy(
+                    pontoRetiradaLat = p.lat, pontoRetiradaLon = p.lon, carrinhoConfirmado = true, elevCarrinho = e,
+                    pontoDevolucaoLat = if (s.devolucaoSeparada) s.pontoDevolucaoLat else p.lat,
+                    pontoDevolucaoLon = if (s.devolucaoSeparada) s.pontoDevolucaoLon else p.lon
+                )
+            }
+            repository.salvarSetor(novo)
+        }
+        _modoMapa.value = ModoMapa.VER
+        avisar(if (devolucao) "Ponto de entrega do carrinho salvo." else "Ponto do carrinho salvo.")
+    }
+
+    fun devolucaoNoMesmoLugar() {
+        val s = setorAtivo.value ?: return
+        viewModelScope.launch {
+            repository.salvarSetor(
+                s.copy(devolucaoSeparada = false, pontoDevolucaoLat = s.pontoRetiradaLat, pontoDevolucaoLon = s.pontoRetiradaLon)
             )
         }
     }
 
-    fun alternarPausa(motivo: TipoPausa = TipoPausa.DESCANSO, obs: String = "") {
+    fun atualizarSetor(diasSemana: String, periodo: String) {
+        val s = setorAtivo.value ?: return
+        viewModelScope.launch { repository.salvarSetor(s.copy(diasSemana = diasSemana, periodo = periodo)) }
+    }
+
+    fun criarSetor(codigo: String, endereco: String, dias: String, periodo: String) {
+        val cod = codigo.trim().uppercase()
+        if (cod.isBlank()) return avisar("Digite o código do setor.")
+        if (todosSetores.value.any { it.id == cod }) return avisar("Esse setor já existe.")
+        val base = setorAtivo.value?.let { carrinho(it) } ?: Ponto(-23.54, -46.47)
         viewModelScope.launch {
-            if (emPausa.value) {
-                repository.retomarPausa(_setorIdSelecionado.value)
-            } else {
-                repository.registrarPausa(_setorIdSelecionado.value, motivo, obs, posicaoAtual.value)
+            repository.salvarSetor(
+                SetorEntity(
+                    id = cod, codigo = cod, nome = "Setor $cod", descricao = "Varrição manual de sarjetas",
+                    pontoRetiradaLat = base.lat, pontoRetiradaLon = base.lon, pontoRetiradaNome = endereco.ifBlank { "Ponto do carrinho" },
+                    pontoDevolucaoLat = base.lat, pontoDevolucaoLon = base.lon, pontoDevolucaoNome = endereco.ifBlank { "Ponto do carrinho" },
+                    dataCriacao = System.currentTimeMillis(),
+                    diasSemana = dias, periodo = periodo, enderecoCarrinho = endereco
+                )
+            )
+            selecionarSetor(cod)
+            if (endereco.isNotBlank()) buscarEnderecoCarrinho(endereco)
+        }
+    }
+
+    fun apagarSetor() {
+        val s = setorAtivo.value ?: return
+        if (_execucao.value != null) return avisar("Encerre a varrição antes.")
+        if (todosSetores.value.size < 2) return avisar("Precisa ter pelo menos um setor.")
+        viewModelScope.launch {
+            repository.apagarSetor(s.id)
+            todosSetores.value.firstOrNull { it.id != s.id }?.let { selecionarSetor(it.id) }
+        }
+    }
+
+    /* ---------- Montar trechos ---------- */
+    fun iniciarMontagem() {
+        if (_execucao.value != null) return avisar("Encerre a varrição antes de mexer nos trechos.")
+        _montagem.value = Montagem()
+        _modoMapa.value = ModoMapa.MONTAR
+    }
+
+    fun refazerMontagem() {
+        _montagem.value = Montagem()
+    }
+
+    fun toqueNoMapa(p: Ponto) {
+        when (_modoMapa.value) {
+            ModoMapa.CARRINHO -> setorAtivo.value?.let { salvarPontoCarrinho(it, p, false) }
+            ModoMapa.DEVOLUCAO -> setorAtivo.value?.let { salvarPontoCarrinho(it, p, true) }
+            ModoMapa.MONTAR -> toqueMontagem(p)
+            ModoMapa.VER -> {}
+        }
+    }
+
+    private fun toqueMontagem(p: Ponto) {
+        val m = _montagem.value
+        val a0 = m.a
+        if (a0 == null || m.caminho != null) {
+            _montagem.value = Montagem(a = p)
+            viewModelScope.launch {
+                val nome = try { OsmService.ruaMaisPerto(p) } catch (e: Exception) { null }
+                if (nome == null) avisar("Não achei o nome da rua (sem internet?). Você pode digitar depois.")
+                if (_montagem.value.a == p) _montagem.value = _montagem.value.copy(nome = nome)
+            }
+        } else if (m.b == null) {
+            _montagem.value = m.copy(b = p, buscando = true)
+            viewModelScope.launch {
+                val nome = _montagem.value.nome
+                val cam = if (nome != null) {
+                    try { OsmService.tracar(a0, p, nome) } catch (e: Exception) { null }
+                } else null
+                _montagem.value = _montagem.value.copy(buscando = false, caminho = cam ?: listOf(a0, p), reto = cam == null)
             }
         }
     }
 
-    fun otimizarSequenciaRota() {
+    fun salvarTrechoMontado(nome: String, lados: Int) {
+        val s = setorAtivo.value ?: return
+        val m = _montagem.value
+        val cam = m.caminho ?: return
+        val nomeFinal = nome.trim().ifBlank { m.nome ?: "Trecho ${trechos.value.size + 1}" }
+        val t = TrechoEntity(
+            id = UUID.randomUUID().toString(),
+            ruaId = nomeFinal,
+            setorId = s.id,
+            nomeRua = nomeFinal,
+            ordemPlanejada = trechos.value.size + 1,
+            pontoInicialLat = cam.first().lat, pontoInicialLon = cam.first().lon,
+            pontoFinalLat = cam.last().lat, pontoFinalLon = cam.last().lon,
+            numInicialEstimado = 0, numFinalEstimado = 0,
+            distanciaEstimadaMetros = Geo.comprimento(cam),
+            geometriaJson = Geo.paraJson(cam),
+            lados = lados.coerceIn(1, 2)
+        )
         viewModelScope.launch {
-            val setor = setorAtivo.value ?: return@launch
-            val listaTrechos = trechos.value
-            val pendentes = listaTrechos.filter { it.status == StatusTrecho.PENDENTE }
-            val otimizados = RoutingOptimizer.otimizarSequenciaTrechos(posicaoAtual.value, setor, pendentes)
+            repository.salvarTrecho(t)
+            buscarAltitude(t)
+        }
+        _montagem.value = Montagem()
+        avisar("Trecho salvo: $nomeFinal")
+    }
 
-            db.trechoDao().insertTrechos(otimizados)
+    fun concluirMontagem() {
+        _modoMapa.value = ModoMapa.VER
+        _montagem.value = Montagem()
+    }
+
+    fun editarTrecho(t: TrechoEntity, nome: String, lados: Int) {
+        viewModelScope.launch {
+            repository.salvarTrecho(t.copy(nomeRua = nome.trim().ifBlank { t.nomeRua }, ruaId = nome.trim().ifBlank { t.ruaId }, lados = lados.coerceIn(1, 2)))
+        }
+    }
+
+    fun apagarTrecho(t: TrechoEntity) {
+        if (_execucao.value != null) return avisar("Não dá para apagar durante a varrição.")
+        viewModelScope.launch { repository.apagarTrecho(t.id) }
+    }
+
+    fun zerarProgresso() {
+        if (_execucao.value != null) return avisar("Encerre a varrição antes.")
+        val s = setorAtivo.value ?: return
+        viewModelScope.launch { repository.zerarProgresso(s.id); avisar("Progresso zerado.") }
+    }
+
+    /* ---------- Varrição (do carrinho ao carrinho) ---------- */
+    fun iniciarRota() {
+        val s = setorAtivo.value ?: return
+        if (trechos.value.isEmpty()) return avisar("Monte os trechos do setor primeiro.")
+        if (_calculando.value) return
+        _calculando.value = true
+        viewModelScope.launch {
+            if (prefs.getString("dia_${s.id}", "") != hoje()) {
+                repository.zerarProgresso(s.id)
+                prefs.edit().putString("dia_${s.id}", hoje()).apply()
+            }
+            val lista = repository.trechosSync(s.id)
+            val seq = withContext(Dispatchers.Default) { RouteEngine.otimizar(lista, origem(s), destino(s)) }
+            _calculando.value = false
+            if (seq.isEmpty()) {
+                avisar("Tudo já foi varrido hoje. Use \"Zerar progresso\" na aba Setor para recomeçar.")
+                return@launch
+            }
+            _modoMapa.value = ModoMapa.VER
+            _execucao.value = ExecucaoRota(setorId = s.id, plano = seq)
+            salvarExecucao()
+            vibrar(80)
+            posicaoAtual.value?.let { acompanhar(it) }
+        }
+    }
+
+    /** Pontos da sarjeta atual, já no sentido certo. */
+    fun passadaAtual(ex: ExecucaoRota? = _execucao.value): Pair<Passada, TrechoEntity>? {
+        val e = ex ?: return null
+        val p = e.plano.getOrNull(e.indice) ?: return null
+        val t = trechos.value.find { it.id == p.trechoId } ?: return null
+        return p to t
+    }
+
+    fun pontosOrientados(p: Passada, t: TrechoEntity): List<Ponto> = RouteEngine.orientado(t, p.dir)
+
+    private fun acompanhar(pos: PontoGps) {
+        val ex = _execucao.value
+        val s = setorAtivo.value
+        if (ex == null || s == null) {
+            ultimaPos = pos
+            _aviso.value = AvisoGps(
+                StatusGpsAlerta.CINZA, "GPS OK",
+                "Precisão de ${pos.precisaoMetros.toInt()} m. Toque em Começar varrição quando pegar o carrinho."
+            )
+            return
+        }
+        var metros = ex.metros
+        val ant = ultimaPos
+        if (ant != null && pos.precisaoMetros < 25f && !emPausa.value) {
+            val d = Geo.dist(ponto(ant), ponto(pos))
+            if (d > 3 && d < 100) metros += d
+        }
+        ultimaPos = pos
+        if (emPausa.value) {
+            _aviso.value = AvisoGps(StatusGpsAlerta.CINZA, "EM PAUSA", "Toque em Retomar para continuar.")
+            return
+        }
+        val p = ponto(pos)
+        val atual = passadaAtual(ex)
+        if (ex.fase == FaseExecucao.VOLTANDO || atual == null) {
+            val d = Geo.dist(p, devolucao(s))
+            if (d < 30) {
+                _execucao.value = ex.copy(metros = metros, fase = FaseExecucao.VOLTANDO)
+                vibrar(120, 80, 120)
+                encerrarRota(true)
+                return
+            }
+            _execucao.value = ex.copy(metros = metros, fase = FaseExecucao.VOLTANDO)
+            _aviso.value = AvisoGps(StatusGpsAlerta.AMARELO, "ENTREGAR O CARRINHO", "Siga a linha azul até o ponto do carrinho.", d)
+            salvarExecucao()
+            return
+        }
+        val (passada, trecho) = atual
+        val pts = pontosOrientados(passada, trecho)
+        val pr = Geo.projetar(p, pts)
+        when (ex.fase) {
+            FaseExecucao.INDO -> {
+                val d0 = Geo.dist(p, pts.first())
+                if (d0 < 25 || (pr.distancia < 18 && pr.avanco < pr.total * 0.3)) {
+                    _execucao.value = ex.copy(metros = metros, fase = FaseExecucao.VARRENDO, inicioPassada = System.currentTimeMillis())
+                    _aviso.value = AvisoGps(StatusGpsAlerta.VERDE, "PODE VARRER", "${trecho.nomeRua} · sarjeta à sua ${RouteEngine.ladoDaMao(passada.lado, passada.dir)}")
+                    vibrar(150)
+                } else {
+                    _execucao.value = ex.copy(metros = metros)
+                    _aviso.value = AvisoGps(StatusGpsAlerta.AMARELO, "VÁ ATÉ O COMEÇO", "Siga a linha azul até o início da ${trecho.nomeRua}.", d0)
+                }
+            }
+            FaseExecucao.VARRENDO -> {
+                val fora = pr.distancia > 40
+                val prog = if (pr.total > 0) pr.avanco / pr.total else 0.0
+                if (_concluirSozinho.value && pr.distancia < 30 && pr.total - pr.avanco < 12) {
+                    _execucao.value = ex.copy(metros = metros, progresso = 1.0)
+                    concluirPassada(auto = true)
+                    return
+                }
+                if (fora && !ex.fora) vibrar(300, 150, 300)
+                _execucao.value = ex.copy(metros = metros, fora = fora, progresso = prog)
+                _aviso.value = if (fora) {
+                    AvisoGps(StatusGpsAlerta.VERMELHO, "FORA DA ROTA", "Você saiu da ${trecho.nomeRua}. Volte para a linha laranja.", pr.distancia)
+                } else {
+                    AvisoGps(StatusGpsAlerta.VERDE, "RUA CORRETA", "Varrendo ${(prog * 100).toInt()}% · faltam ${(pr.total - pr.avanco).toInt()} m", pr.total - pr.avanco)
+                }
+            }
+            FaseExecucao.VOLTANDO -> {}
+        }
+        salvarExecucao()
+    }
+
+    fun concluirPassada(auto: Boolean = false) {
+        val ex = _execucao.value ?: return
+        val atual = passadaAtual(ex)
+        val pos = posicaoAtual.value
+        if (atual != null) {
+            val (p, t) = atual
+            val inicio = ex.inicioPassada
+            viewModelScope.launch {
+                repository.registrarPassada(t.id, p.lado, inicio, System.currentTimeMillis(), Geo.comprimento(t.pontos()), pos)
+            }
+        }
+        val novoIndice = ex.indice + 1
+        var fase = if (novoIndice >= ex.plano.size) FaseExecucao.VOLTANDO else FaseExecucao.INDO
+        val prox = passadaAtual(ex.copy(indice = novoIndice))
+        if (prox != null && pos != null && Geo.dist(ponto(pos), pontosOrientados(prox.first, prox.second).first()) < 25) {
+            fase = FaseExecucao.VARRENDO
+        }
+        _execucao.value = ex.copy(indice = novoIndice, fase = fase, inicioPassada = System.currentTimeMillis(), progresso = 0.0, fora = false)
+        salvarExecucao()
+        if (auto) vibrar(100, 60, 100) else vibrar(60)
+        avisar(
+            when {
+                fase == FaseExecucao.VOLTANDO -> "Último lado feito! Agora leve o carrinho de volta."
+                auto -> "Lado concluído pelo GPS ✓"
+                else -> "Lado concluído ✓"
+            }
+        )
+        pos?.let { acompanhar(it) }
+    }
+
+    fun pularPassada(motivo: String) {
+        val ex = _execucao.value ?: return
+        val atual = passadaAtual(ex)
+        if (atual != null) {
+            val tipo = when {
+                motivo.contains("bloque", true) || motivo.contains("obra", true) -> TipoOcorrencia.RUA_BLOQUEADA
+                motivo.contains("chuva", true) -> TipoOcorrencia.CHUVA_FORTE
+                motivo.contains("segur", true) -> TipoOcorrencia.RISCO_SEGURANCA
+                motivo.contains("carro", true) -> TipoOcorrencia.ACESSO_IMPOSSIVEL
+                else -> TipoOcorrencia.OUTRO
+            }
+            registrarOcorrencia(tipo, "Lado pulado: $motivo")
+        }
+        val novoIndice = ex.indice + 1
+        _execucao.value = ex.copy(
+            indice = novoIndice,
+            fase = if (novoIndice >= ex.plano.size) FaseExecucao.VOLTANDO else FaseExecucao.INDO,
+            inicioPassada = System.currentTimeMillis(), progresso = 0.0, fora = false,
+            pulados = ex.pulados + "${atual?.second?.nomeRua ?: "?"} ($motivo)"
+        )
+        salvarExecucao()
+        posicaoAtual.value?.let { acompanhar(it) }
+    }
+
+    /** Recalcula o resto da rota a partir de onde a pessoa está. */
+    fun refazerRota() {
+        val ex = _execucao.value ?: return
+        val s = setorAtivo.value ?: return
+        val pos = posicaoAtual.value
+        viewModelScope.launch {
+            _calculando.value = true
+            val lista = repository.trechosSync(s.id)
+            val o = if (pos != null) RouteEngine.Local(ponto(pos), null) else origem(s)
+            val seq = withContext(Dispatchers.Default) { RouteEngine.otimizar(lista, o, destino(s)) }
+            _calculando.value = false
+            val novo = ex.plano.take(ex.indice) + seq
+            _execucao.value = ex.copy(
+                plano = novo,
+                fase = if (ex.indice >= novo.size) FaseExecucao.VOLTANDO else FaseExecucao.INDO,
+                inicioPassada = System.currentTimeMillis()
+            )
+            salvarExecucao()
+            avisar("Rota refeita a partir de onde você está.")
+            pos?.let { acompanhar(it) }
+        }
+    }
+
+    fun encerrarRota(chegou: Boolean) {
+        val ex = _execucao.value ?: return
+        val s = setorAtivo.value
+        val fim = System.currentTimeMillis()
+        val pausasDaRota = pausas.value.filter { it.horaInicio >= ex.inicio }
+        val tempoPausa = pausasDaRota.sumOf { ((it.horaFim ?: fim) - it.horaInicio) / 1000 }
+        val feitos = (ex.indice - ex.pulados.size).coerceIn(0, ex.plano.size)
+        val h = HistoricoSessaoEntity(
+            id = UUID.randomUUID().toString(),
+            setorId = ex.setorId,
+            nomeSetor = s?.codigo ?: ex.setorId,
+            dataInicio = ex.inicio,
+            dataFim = fim,
+            totalTrechos = ex.plano.size,
+            trechosCompletados = feitos,
+            distanciaTotalMetros = ex.metros,
+            tempoTotalSegundos = ((fim - ex.inicio) / 1000 - tempoPausa).coerceAtLeast(0),
+            totalPausas = pausasDaRota.size,
+            totalOcorrencias = ocorrencias.value.count { it.timestamp >= ex.inicio },
+            eficienciaScore = if (ex.plano.isEmpty()) 0 else feitos * 100 / ex.plano.size
+        )
+        viewModelScope.launch {
+            if (emPausa.value) repository.retomarPausa(ex.setorId)
+            repository.salvarHistorico(h)
+        }
+        _execucao.value = null
+        prefs.edit().remove("execucao").apply()
+        _resultado.value = h
+        _aviso.value = AvisoGps(StatusGpsAlerta.CINZA, if (chegou) "SETOR CONCLUÍDO" else "VARRIÇÃO ENCERRADA", "Bom trabalho!")
+    }
+
+    fun fecharResultado() {
+        _resultado.value = null
+    }
+
+    fun registrarOcorrencia(tipo: TipoOcorrencia, observacao: String) {
+        val s = setorAtivo.value ?: return
+        val atual = passadaAtual()
+        val pos = posicaoAtual.value ?: PontoGps(s.pontoRetiradaLat, s.pontoRetiradaLon)
+        viewModelScope.launch {
+            repository.registrarOcorrencia(s.id, atual?.second?.id, atual?.second?.nomeRua, tipo, observacao, pos)
+        }
+    }
+
+    fun alternarPausa(motivo: TipoPausa = TipoPausa.DESCANSO, obs: String = "") {
+        val s = setorAtivo.value ?: return
+        val pos = posicaoAtual.value ?: PontoGps(s.pontoRetiradaLat, s.pontoRetiradaLon)
+        viewModelScope.launch {
+            if (emPausa.value) repository.retomarPausa(s.id) else repository.registrarPausa(s.id, motivo, obs, pos)
         }
     }
 
     fun sincronizarFilaOffline() {
-        viewModelScope.launch {
-            repository.sincronizarFilaOffline()
-        }
+        viewModelScope.launch { repository.sincronizarFilaOffline() }
     }
 
-    fun reiniciarSetorDemo() {
-        viewModelScope.launch {
-            repository.resetarSetorDemo()
-            _tempoTrechoSegundos.value = 0L
-            _distanciaSessaoMetros.value = 0.0
-            val primeiro = trechos.value.firstOrNull()
-            if (primeiro != null) {
-                gpsManager.simularAproximacao(primeiro)
+    /* ---------- Modo teste (simulador) ---------- */
+    fun simularIrAoComeco() {
+        val a = passadaAtual()
+        if (a == null) {
+            setorAtivo.value?.let { gpsManager.setPosicaoManual(devolucao(it)) }
+            return
+        }
+        gpsManager.setPosicaoManual(pontosOrientados(a.first, a.second).first())
+    }
+
+    fun simularAvancar() {
+        val a = passadaAtual() ?: return simularIrAoComeco()
+        val pts = pontosOrientados(a.first, a.second)
+        val total = Geo.comprimento(pts)
+        val pos = posicaoAtual.value
+        val atual = if (pos != null) Geo.projetar(ponto(pos), pts).avanco else 0.0
+        gpsManager.setPosicaoManual(Geo.pontoNoAvanco(pts, (atual + total / 3).coerceAtMost(total)))
+    }
+
+    fun simularDesvio() {
+        val pos = posicaoAtual.value ?: return
+        gpsManager.setPosicaoManual(Ponto(pos.lat + 0.0006, pos.lon + 0.0006))
+    }
+
+    /* ---------- Passar o setor para os colegas ---------- */
+    fun exportarSetor(): String {
+        val s = setorAtivo.value ?: return ""
+        val o = JSONObject()
+        o.put("rotaVarredor", 2)
+        o.put("setor", JSONObject().apply {
+            put("codigo", s.codigo)
+            put("dias", s.diasSemana)
+            put("periodo", s.periodo)
+            put("endereco", s.enderecoCarrinho)
+            put("carrinho", JSONArray().put(s.pontoRetiradaLat).put(s.pontoRetiradaLon))
+            put("confirmado", s.carrinhoConfirmado)
+            if (s.devolucaoSeparada) put("devolucao", JSONArray().put(s.pontoDevolucaoLat).put(s.pontoDevolucaoLon))
+        })
+        val arr = JSONArray()
+        trechos.value.forEach { t ->
+            arr.put(JSONObject().apply {
+                put("nome", t.nomeRua)
+                put("lados", t.lados)
+                put("pts", JSONArray(Geo.paraJson(t.pontos())))
+                if (t.elevInicio != null && t.elevFim != null) put("ele", JSONArray().put(t.elevInicio).put(t.elevFim))
+            })
+        }
+        o.put("trechos", arr)
+        return o.toString()
+    }
+
+    /** Aceita o texto do app (Android) e também o do app web. */
+    fun importarSetor(texto: String): Boolean {
+        return try {
+            val raiz = JSONObject(texto.trim().substring(texto.trim().indexOf('{')))
+            val so = raiz.getJSONObject("setor")
+            val codigo = so.optString("codigo", so.optString("cod")).trim().uppercase()
+            if (codigo.isBlank()) return false
+            val dias = so.opt("dias").let { d ->
+                when (d) {
+                    is JSONArray -> (0 until d.length()).joinToString(",") { d.getInt(it).toString() }
+                    is String -> d
+                    else -> ""
+                }
             }
+            val carr = so.optJSONArray("carrinho") ?: so.optJSONObject("carrinho")?.optJSONArray("p")
+            val dev = so.optJSONArray("devolucao") ?: so.optJSONObject("devolucao")?.optJSONArray("p")
+            val conf = so.optBoolean("confirmado", so.optJSONObject("carrinho")?.optBoolean("conf") ?: false)
+            val endereco = so.optString("endereco", so.optJSONObject("carrinho")?.optString("endereco") ?: "")
+            val listaTr = raiz.optJSONArray("trechos") ?: so.optJSONArray("trechos") ?: JSONArray()
+            val existente = todosSetores.value.find { it.id == codigo }
+            val cLat = carr?.getDouble(0) ?: existente?.pontoRetiradaLat ?: -23.54
+            val cLon = carr?.getDouble(1) ?: existente?.pontoRetiradaLon ?: -46.47
+            val setor = (existente ?: SetorEntity(
+                id = codigo, codigo = codigo, nome = "Setor $codigo", descricao = "Varrição manual de sarjetas",
+                pontoRetiradaLat = cLat, pontoRetiradaLon = cLon, pontoRetiradaNome = endereco.ifBlank { "Ponto do carrinho" },
+                pontoDevolucaoLat = cLat, pontoDevolucaoLon = cLon, pontoDevolucaoNome = endereco.ifBlank { "Ponto do carrinho" },
+                dataCriacao = System.currentTimeMillis()
+            )).copy(
+                diasSemana = dias.ifBlank { existente?.diasSemana ?: "" },
+                periodo = so.optString("periodo", existente?.periodo ?: ""),
+                enderecoCarrinho = endereco.ifBlank { existente?.enderecoCarrinho ?: "" },
+                pontoRetiradaLat = cLat, pontoRetiradaLon = cLon, carrinhoConfirmado = conf, geocodificado = true,
+                devolucaoSeparada = dev != null,
+                pontoDevolucaoLat = dev?.getDouble(0) ?: cLat, pontoDevolucaoLon = dev?.getDouble(1) ?: cLon
+            )
+            val novos = (0 until listaTr.length()).mapNotNull { i ->
+                val to = listaTr.getJSONObject(i)
+                val pa = to.optJSONArray("pts") ?: return@mapNotNull null
+                val pts = (0 until pa.length()).map { k -> val q = pa.getJSONArray(k); Ponto(q.getDouble(0), q.getDouble(1)) }
+                if (pts.size < 2) return@mapNotNull null
+                val ele = to.optJSONArray("ele")
+                val nome = to.optString("nome", "Trecho ${i + 1}")
+                TrechoEntity(
+                    id = UUID.randomUUID().toString(), ruaId = nome, setorId = codigo, nomeRua = nome,
+                    ordemPlanejada = i + 1,
+                    pontoInicialLat = pts.first().lat, pontoInicialLon = pts.first().lon,
+                    pontoFinalLat = pts.last().lat, pontoFinalLon = pts.last().lon,
+                    numInicialEstimado = 0, numFinalEstimado = 0,
+                    distanciaEstimadaMetros = Geo.comprimento(pts),
+                    geometriaJson = Geo.paraJson(pts),
+                    lados = to.optInt("lados", 2).coerceIn(1, 2),
+                    elevInicio = ele?.optDouble(0)?.takeIf { !it.isNaN() },
+                    elevFim = ele?.optDouble(1)?.takeIf { !it.isNaN() }
+                )
+            }
+            viewModelScope.launch {
+                repository.salvarSetor(setor)
+                repository.trocarTrechosDoSetor(codigo, novos)
+                selecionarSetor(codigo)
+                avisar("Setor $codigo importado com ${novos.size} trechos.")
+            }
+            true
+        } catch (e: Exception) {
+            false
         }
     }
 
-    // Controles do Simulador de GPS
-    fun simularAproximacao() {
-        val alvo = trechoAtivo.value ?: proximoTrechoSugerido.value ?: return
-        gpsManager.simularAproximacao(alvo)
+    /* ---------- Guardar a varrição em andamento (se o app fechar, continua de onde parou) ---------- */
+    private fun salvarExecucao() {
+        val ex = _execucao.value ?: return
+        val o = JSONObject()
+        o.put("setor", ex.setorId)
+        o.put("plano", JSONArray().apply { ex.plano.forEach { put("${it.trechoId}|${it.lado}|${it.dir}") } })
+        o.put("indice", ex.indice)
+        o.put("fase", ex.fase.name)
+        o.put("inicio", ex.inicio)
+        o.put("inicioPassada", ex.inicioPassada)
+        o.put("metros", ex.metros)
+        o.put("pulados", JSONArray(ex.pulados))
+        prefs.edit().putString("execucao", o.toString()).apply()
     }
 
-    fun simularEntrarNaRua() {
-        val alvo = trechoAtivo.value ?: proximoTrechoSugerido.value ?: return
-        gpsManager.simularEntrarNaRua(alvo)
-    }
-
-    fun simularDesvioForaRota() {
-        val alvo = trechoAtivo.value ?: proximoTrechoSugerido.value ?: return
-        gpsManager.simularDesvioForaRota(alvo)
-    }
-
-    fun simularAvancarMeioTrecho() {
-        val alvo = trechoAtivo.value ?: proximoTrechoSugerido.value ?: return
-        gpsManager.simularAvancoNoTrecho(alvo, 0.5f)
-    }
-
-    fun simularAvancarFimTrecho() {
-        val alvo = trechoAtivo.value ?: proximoTrechoSugerido.value ?: return
-        gpsManager.simularAvancoNoTrecho(alvo, 1.0f)
-    }
-
-    fun alternarModoSimulador(simulador: Boolean) {
-        gpsManager.setModoSimulador(simulador)
+    private fun carregarExecucao(): ExecucaoRota? = try {
+        prefs.getString("execucao", null)?.let { txt ->
+            val o = JSONObject(txt)
+            val pa = o.getJSONArray("plano")
+            val plano = (0 until pa.length()).map {
+                val partes = pa.getString(it).split("|")
+                Passada(partes[0], partes[1].toInt(), partes[2].toInt())
+            }
+            val pul = o.optJSONArray("pulados")
+            ExecucaoRota(
+                setorId = o.getString("setor"),
+                plano = plano,
+                indice = o.getInt("indice"),
+                fase = FaseExecucao.valueOf(o.getString("fase")),
+                inicio = o.getLong("inicio"),
+                inicioPassada = o.getLong("inicioPassada"),
+                metros = o.getDouble("metros"),
+                pulados = if (pul == null) emptyList() else (0 until pul.length()).map { pul.getString(it) }
+            )
+        }
+    } catch (e: Exception) {
+        null
     }
 }

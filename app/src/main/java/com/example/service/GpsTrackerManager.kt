@@ -1,115 +1,91 @@
 package com.example.service
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
-import com.example.data.TrechoEntity
+import android.os.Looper
+import androidx.core.content.ContextCompat
 import com.example.model.PontoGps
+import com.example.model.Ponto
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/**
+ * GPS do celular. Por padrão usa o GPS de verdade.
+ * O "modo teste" deixa mover a posição na mão, para treinar a rota sem sair de casa.
+ */
 class GpsTrackerManager(private val context: Context) {
 
-    private val _posicaoAtual = MutableStateFlow<PontoGps>(
-        PontoGps(lat = -23.55050, lon = -46.63330) // Posição inicial Depósito Sé
-    )
-    val posicaoAtual: StateFlow<PontoGps> = _posicaoAtual.asStateFlow()
+    private val _posicaoAtual = MutableStateFlow<PontoGps?>(null)
+    val posicaoAtual: StateFlow<PontoGps?> = _posicaoAtual.asStateFlow()
 
-    private val _modoSimulador = MutableStateFlow(true)
+    private val _modoSimulador = MutableStateFlow(false)
     val modoSimulador: StateFlow<Boolean> = _modoSimulador.asStateFlow()
 
-    private val _rastreamentoAtivo = MutableStateFlow(true)
-    val rastreamentoAtivo: StateFlow<Boolean> = _rastreamentoAtivo.asStateFlow()
+    private val _gpsLigado = MutableStateFlow(false)
+    val gpsLigado: StateFlow<Boolean> = _gpsLigado.asStateFlow()
 
-    private var locationManager: LocationManager? = null
-    private var locationListener: LocationListener? = null
+    private val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+    private var listener: LocationListener? = null
 
-    init {
-        locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-    }
+    fun temPermissao(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     fun setModoSimulador(simulador: Boolean) {
         _modoSimulador.value = simulador
-        if (simulador) {
-            pararGpsReal()
-        } else {
-            iniciarGpsReal()
-        }
+        if (!simulador) iniciarGpsReal()
     }
 
-    fun setPosicaoManual(lat: Double, lon: Double) {
-        _posicaoAtual.value = PontoGps(lat = lat, lon = lon)
+    fun setPosicaoManual(p: Ponto) {
+        _posicaoAtual.value = PontoGps(lat = p.lat, lon = p.lon, precisaoMetros = 5f)
     }
 
-    fun simularAproximacao(trecho: TrechoEntity) {
-        // Coloca o gari a ~50 metros antes do início do trecho
-        val offsetLat = (trecho.pontoFinalLat - trecho.pontoInicialLat) * 0.35
-        val offsetLon = (trecho.pontoFinalLon - trecho.pontoInicialLon) * 0.35
+    private fun receber(location: Location) {
+        if (_modoSimulador.value) return
         _posicaoAtual.value = PontoGps(
-            lat = trecho.pontoInicialLat - offsetLat,
-            lon = trecho.pontoInicialLon - offsetLon
-        )
-    }
-
-    fun simularEntrarNaRua(trecho: TrechoEntity) {
-        // Coloca o gari exatamente no ponto inicial do trecho
-        _posicaoAtual.value = PontoGps(
-            lat = trecho.pontoInicialLat,
-            lon = trecho.pontoInicialLon
-        )
-    }
-
-    fun simularAvancoNoTrecho(trecho: TrechoEntity, progresso0a1: Float) {
-        val lat = trecho.pontoInicialLat + (trecho.pontoFinalLat - trecho.pontoInicialLat) * progresso0a1
-        val lon = trecho.pontoInicialLon + (trecho.pontoFinalLon - trecho.pontoInicialLon) * progresso0a1
-        _posicaoAtual.value = PontoGps(lat = lat, lon = lon)
-    }
-
-    fun simularDesvioForaRota(trecho: TrechoEntity) {
-        // Afasta o gari ~180 metros perpendicularmente
-        _posicaoAtual.value = PontoGps(
-            lat = trecho.pontoInicialLat + 0.00160,
-            lon = trecho.pontoInicialLon + 0.00160
+            lat = location.latitude,
+            lon = location.longitude,
+            precisaoMetros = location.accuracy
         )
     }
 
     @SuppressLint("MissingPermission")
-    private fun iniciarGpsReal() {
+    fun iniciarGpsReal() {
+        if (!temPermissao() || listener != null) return
+        val lm = locationManager ?: return
         try {
-            locationListener = object : LocationListener {
-                override fun onLocationChanged(location: Location) {
-                    if (!_modoSimulador.value) {
-                        _posicaoAtual.value = PontoGps(
-                            lat = location.latitude,
-                            lon = location.longitude,
-                            precisaoMetros = location.accuracy
-                        )
-                    }
-                }
+            val l = object : LocationListener {
+                override fun onLocationChanged(location: Location) = receber(location)
+                @Deprecated("Deprecated in Java")
                 override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
                 override fun onProviderEnabled(provider: String) {}
                 override fun onProviderDisabled(provider: String) {}
             }
-
-            locationManager?.requestLocationUpdates(
-                LocationManager.GPS_PROVIDER,
-                2000L,
-                3.0f,
-                locationListener!!
-            )
+            listener = l
+            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1500L, 2f, l, Looper.getMainLooper())
+            }
+            // Rede dá uma posição aproximada rápido enquanto o GPS "pega"
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 5f, l, Looper.getMainLooper())
+            }
+            val ultima = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+                .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+                .maxByOrNull { it.time }
+            if (ultima != null && _posicaoAtual.value == null) receber(ultima)
+            _gpsLigado.value = true
         } catch (e: SecurityException) {
-            // Em caso de falta de permissão, mantém modo simulador
-            _modoSimulador.value = true
-        }
-    }
-
-    private fun pararGpsReal() {
-        locationListener?.let {
-            locationManager?.removeUpdates(it)
+            listener = null
+            _gpsLigado.value = false
+        } catch (e: IllegalArgumentException) {
+            _gpsLigado.value = listener != null
         }
     }
 }

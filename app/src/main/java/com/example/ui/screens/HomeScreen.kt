@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -24,11 +27,28 @@ import com.example.viewmodel.RotaVarredorViewModel
 fun HomeScreen(
     viewModel: RotaVarredorViewModel
 ) {
-    var abaSelecionada by remember { mutableStateOf(0) }
-    val statusGpsInfo by viewModel.statusGpsInfo.collectAsState()
+    var abaSelecionada by remember { mutableIntStateOf(0) }
+    val aviso by viewModel.aviso.collectAsState()
     val modoSimulador by viewModel.modoSimulador.collectAsState()
     val setorAtivo by viewModel.setorAtivo.collectAsState()
     val pendingSync by viewModel.pendingSyncCount.collectAsState()
+    val posicao by viewModel.posicaoAtual.collectAsState()
+    val execucao by viewModel.execucao.collectAsState()
+
+    // Pede a permissão de localização ao abrir
+    var semPermissao by remember { mutableStateOf(false) }
+    val pedirPermissao = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        if (r.values.any { it }) {
+            semPermissao = false
+            viewModel.permissaoConcedida()
+        } else {
+            semPermissao = true
+        }
+    }
+    LaunchedEffect(Unit) {
+        if (viewModel.gpsManager.temPermissao()) viewModel.permissaoConcedida()
+        else pedirPermissao.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+    }
 
     Scaffold(
         topBar = {
@@ -48,7 +68,7 @@ fun HomeScreen(
                                 color = if (modoSimulador) Color(0xFFD97706) else Color(0xFF059669)
                             ) {
                                 Text(
-                                    text = if (modoSimulador) "SIMULADOR" else "GPS REAL",
+                                    text = if (modoSimulador) "MODO TESTE" else "GPS REAL",
                                     color = Color.White,
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
@@ -57,7 +77,9 @@ fun HomeScreen(
                             }
                         }
                         Text(
-                            text = setorAtivo?.nome ?: "Assistente de Varrição",
+                            text = setorAtivo?.let { s ->
+                                s.codigo + (if (s.periodo.isNotBlank()) " · ${s.periodo}" else "")
+                            } ?: "Carregando…",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -73,22 +95,24 @@ fun HomeScreen(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val corGps = when {
+                                posicao == null -> Color(0xFF64748B)
+                                execucao == null -> if ((posicao?.precisaoMetros ?: 99f) <= 20f) Color(0xFF059669) else Color(0xFFD97706)
+                                else -> when (aviso.status) {
+                                    StatusGpsAlerta.VERDE -> Color(0xFF059669)
+                                    StatusGpsAlerta.AMARELO -> Color(0xFFD97706)
+                                    StatusGpsAlerta.VERMELHO -> Color(0xFFDC2626)
+                                    StatusGpsAlerta.CINZA -> Color(0xFF64748B)
+                                }
+                            }
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
-                                    .background(
-                                        when (statusGpsInfo.first) {
-                                            StatusGpsAlerta.VERDE -> Color(0xFF059669)
-                                            StatusGpsAlerta.AMARELO -> Color(0xFFD97706)
-                                            StatusGpsAlerta.VERMELHO -> Color(0xFFDC2626)
-                                            StatusGpsAlerta.CINZA -> Color(0xFF64748B)
-                                        },
-                                        CircleShape
-                                    )
+                                    .background(corGps, CircleShape)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Gari Operacional",
+                                text = posicao?.let { "GPS ${it.precisaoMetros.toInt()} m" } ?: "Sem GPS",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -102,9 +126,7 @@ fun HomeScreen(
         },
         bottomBar = {
             NavigationBar(
-                modifier = Modifier
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .testTag("main_navigation_bar"),
+                modifier = Modifier.testTag("main_navigation_bar"),
                 containerColor = MaterialTheme.colorScheme.surface
             ) {
                 NavigationBarItem(
@@ -116,10 +138,8 @@ fun HomeScreen(
                             contentDescription = "Varrição"
                         )
                     },
-                    label = { Text("Varrição", fontSize = 11.sp, fontWeight = FontWeight.Medium) },
-                    modifier = Modifier.testTag("nav_item_varricao")
+                    label = { Text("Varrição", fontSize = 11.sp, fontWeight = FontWeight.Medium) }
                 )
-
                 NavigationBarItem(
                     selected = (abaSelecionada == 1),
                     onClick = { abaSelecionada = 1 },
@@ -129,23 +149,19 @@ fun HomeScreen(
                             contentDescription = "Setor"
                         )
                     },
-                    label = { Text("Setor", fontSize = 11.sp, fontWeight = FontWeight.Medium) },
-                    modifier = Modifier.testTag("nav_item_setor")
+                    label = { Text("Setor", fontSize = 11.sp, fontWeight = FontWeight.Medium) }
                 )
-
                 NavigationBarItem(
                     selected = (abaSelecionada == 2),
                     onClick = { abaSelecionada = 2 },
                     icon = {
                         Icon(
                             if (abaSelecionada == 2) Icons.Filled.Analytics else Icons.Outlined.Analytics,
-                            contentDescription = "Estatísticas"
+                            contentDescription = "Métricas"
                         )
                     },
-                    label = { Text("IA & Métricas", fontSize = 11.sp, fontWeight = FontWeight.Medium) },
-                    modifier = Modifier.testTag("nav_item_metricas")
+                    label = { Text("Métricas", fontSize = 11.sp, fontWeight = FontWeight.Medium) }
                 )
-
                 NavigationBarItem(
                     selected = (abaSelecionada == 3),
                     onClick = { abaSelecionada = 3 },
@@ -163,22 +179,33 @@ fun HomeScreen(
                             )
                         }
                     },
-                    label = { Text("Sync Offline", fontSize = 11.sp, fontWeight = FontWeight.Medium) },
-                    modifier = Modifier.testTag("nav_item_sync")
+                    label = { Text("Sync", fontSize = 11.sp, fontWeight = FontWeight.Medium) }
                 )
             }
         }
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            when (abaSelecionada) {
-                0 -> ExecutionScreen(viewModel = viewModel)
-                1 -> SectorDetailScreen(viewModel = viewModel, onNavegarParaExecucao = { abaSelecionada = 0 })
-                2 -> HistoryAnalyticsScreen(viewModel = viewModel)
-                3 -> SyncOfflineScreen(viewModel = viewModel)
+            if (semPermissao && !modoSimulador) {
+                Surface(color = Color(0xFFFEE2E2), modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Sem permissão de localização, o app não acompanha a rota.", fontSize = 13.sp, color = Color(0xFF7F1D1D), modifier = Modifier.weight(1f))
+                        TextButton(onClick = {
+                            pedirPermissao.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                        }) { Text("Permitir") }
+                    }
+                }
+            }
+            Box(modifier = Modifier.weight(1f)) {
+                when (abaSelecionada) {
+                    0 -> ExecutionScreen(viewModel = viewModel, onIrParaSetor = { abaSelecionada = 1 })
+                    1 -> SectorDetailScreen(viewModel = viewModel, onNavegarParaExecucao = { abaSelecionada = 0 })
+                    2 -> HistoryAnalyticsScreen(viewModel = viewModel)
+                    3 -> SyncOfflineScreen(viewModel = viewModel)
+                }
             }
         }
     }

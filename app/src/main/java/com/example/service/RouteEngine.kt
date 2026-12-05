@@ -1,0 +1,327 @@
+package com.example.service
+
+import com.example.data.TrechoEntity
+import com.example.model.Passada
+import com.example.model.PlanoRota
+import com.example.model.Ponto
+import org.json.JSONArray
+import java.util.PriorityQueue
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/** Contas de distância no mapa. */
+object Geo {
+    private const val R = 6371000.0
+    private const val RAD = Math.PI / 180.0
+
+    fun dist(a: Ponto, b: Ponto): Double {
+        val dLat = (b.lat - a.lat) * RAD
+        val dLon = (b.lon - a.lon) * RAD
+        val h = sin(dLat / 2) * sin(dLat / 2) +
+            cos(a.lat * RAD) * cos(b.lat * RAD) * sin(dLon / 2) * sin(dLon / 2)
+        return 2 * R * atan2(sqrt(h), sqrt(1 - h))
+    }
+
+    fun comprimento(pts: List<Ponto>): Double {
+        var s = 0.0
+        for (i in 1 until pts.size) s += dist(pts[i - 1], pts[i])
+        return s
+    }
+
+    /** Direção de A para B em graus (0 = norte, 90 = leste). */
+    fun rumo(a: Ponto, b: Ponto): Double {
+        val y = sin((b.lon - a.lon) * RAD) * cos(b.lat * RAD)
+        val x = cos(a.lat * RAD) * sin(b.lat * RAD) -
+            sin(a.lat * RAD) * cos(b.lat * RAD) * cos((b.lon - a.lon) * RAD)
+        return (atan2(y, x) / RAD + 360.0) % 360.0
+    }
+
+    data class Projecao(val distancia: Double, val avanco: Double, val total: Double, val ponto: Ponto)
+
+    /** Distância do ponto até a linha e quanto já se andou ao longo dela. */
+    fun projetar(p: Ponto, pts: List<Ponto>): Projecao {
+        if (pts.size < 2) {
+            val q = pts.firstOrNull() ?: p
+            return Projecao(dist(p, q), 0.0, 0.0, q)
+        }
+        var melhorD = Double.MAX_VALUE
+        var melhorAv = 0.0
+        var melhorP = pts[0]
+        var acum = 0.0
+        val cosLat = cos(p.lat * RAD)
+        for (i in 1 until pts.size) {
+            val a = pts[i - 1]
+            val b = pts[i]
+            val ax = (a.lon - p.lon) * cosLat
+            val ay = a.lat - p.lat
+            val bx = (b.lon - p.lon) * cosLat
+            val by = b.lat - p.lat
+            val dx = bx - ax
+            val dy = by - ay
+            val l2 = dx * dx + dy * dy
+            var t = if (l2 > 0) -(ax * dx + ay * dy) / l2 else 0.0
+            t = max(0.0, min(1.0, t))
+            val q = Ponto(a.lat + (b.lat - a.lat) * t, a.lon + (b.lon - a.lon) * t)
+            val d = dist(p, q)
+            val seg = dist(a, b)
+            if (d < melhorD) {
+                melhorD = d; melhorAv = acum + seg * t; melhorP = q
+            }
+            acum += seg
+        }
+        return Projecao(melhorD, melhorAv, acum, melhorP)
+    }
+
+    /** Ponto que fica a X metros do começo da linha. */
+    fun pontoNoAvanco(pts: List<Ponto>, metros: Double): Ponto {
+        if (pts.isEmpty()) return Ponto(0.0, 0.0)
+        var a = 0.0
+        for (i in 1 until pts.size) {
+            val d = dist(pts[i - 1], pts[i])
+            if (a + d >= metros && d > 0) {
+                val t = (metros - a) / d
+                return Ponto(
+                    pts[i - 1].lat + (pts[i].lat - pts[i - 1].lat) * t,
+                    pts[i - 1].lon + (pts[i].lon - pts[i - 1].lon) * t
+                )
+            }
+            a += d
+        }
+        return pts.last()
+    }
+
+    /** Direção da rua no ponto onde a pessoa está. */
+    fun rumoNoAvanco(pts: List<Ponto>, metros: Double): Double {
+        if (pts.size < 2) return 0.0
+        var a = 0.0
+        for (i in 1 until pts.size) {
+            val d = dist(pts[i - 1], pts[i])
+            if (a + d >= metros) return rumo(pts[i - 1], pts[i])
+            a += d
+        }
+        return rumo(pts[pts.size - 2], pts.last())
+    }
+
+    fun pontosDeJson(json: String): List<Ponto> = try {
+        val arr = JSONArray(json)
+        (0 until arr.length()).map { i ->
+            val p = arr.getJSONArray(i)
+            Ponto(p.getDouble(0), p.getDouble(1))
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    fun paraJson(pts: List<Ponto>): String {
+        val arr = JSONArray()
+        pts.forEach { p ->
+            val par = JSONArray()
+            par.put(Math.round(p.lat * 1e6) / 1e6)
+            par.put(Math.round(p.lon * 1e6) / 1e6)
+            arr.put(par)
+        }
+        return arr.toString()
+    }
+}
+
+/** Desenho da rua do trecho (ou linha reta entre início e fim, se não tiver desenho). */
+fun TrechoEntity.pontos(): List<Ponto> {
+    val g = Geo.pontosDeJson(geometriaJson)
+    return if (g.size >= 2) g else listOf(Ponto(pontoInicialLat, pontoInicialLon), Ponto(pontoFinalLat, pontoFinalLon))
+}
+
+fun TrechoEntity.ladoFeito(lado: Int): Boolean = (ladosFeitos shr lado) and 1 == 1
+
+fun TrechoEntity.ladosPendentes(): Int = (0 until lados.coerceIn(1, 2)).count { !ladoFeito(it) }
+
+/**
+ * Calcula a ordem das ruas: sai do carrinho, faz todas as sarjetas e volta para entregar o carrinho,
+ * com o menor esforço. Leva em conta:
+ *  - andar o mínimo possível "de vazio" (sem varrer) empurrando o carrinho de 9-10 kg;
+ *  - subidas: varrer e empurrar morro acima cansa mais, então ele prefere descer varrendo.
+ */
+object RouteEngine {
+    private const val K_VARRER = 6.0   // peso da subida enquanto varre
+    private const val K_ANDAR = 8.0    // peso da subida andando de vazio com o carrinho
+    private const val DESVIO = 1.3     // ruas não são linha reta
+
+    class Info(val t: TrechoEntity, val pts: List<Ponto>) {
+        val len: Double = Geo.comprimento(pts)
+    }
+
+    data class Local(val p: Ponto, val e: Double?)
+
+    private data class It(val info: Info, val lado: Int, val dir: Int)
+
+    private fun subida(e0: Double?, e1: Double?): Double =
+        if (e0 == null || e1 == null) 0.0 else max(0.0, e1 - e0)
+
+    private fun ini(i: Info, dir: Int) = if (dir == 0) i.pts.first() else i.pts.last()
+    private fun fim(i: Info, dir: Int) = if (dir == 0) i.pts.last() else i.pts.first()
+    private fun eIni(i: Info, dir: Int) = if (dir == 0) i.t.elevInicio else i.t.elevFim
+    private fun eFim(i: Info, dir: Int) = if (dir == 0) i.t.elevFim else i.t.elevInicio
+
+    private fun custoVarrer(i: Info, dir: Int): Double {
+        val s = subida(eIni(i, dir), eFim(i, dir))
+        return i.len * (1 + K_VARRER * (if (i.len > 0) s / i.len else 0.0))
+    }
+
+    private fun custoAndar(a: Ponto, ea: Double?, b: Ponto, eb: Double?): Double {
+        val d = Geo.dist(a, b) * DESVIO
+        if (d < 1) return d
+        return d * (1 + K_ANDAR * subida(ea, eb) / d)
+    }
+
+    private fun custoTotal(seq: List<It>, origem: Local, destino: Local?): Double {
+        var c = 0.0
+        var pos = origem.p
+        var ele = origem.e
+        for (x in seq) {
+            c += custoAndar(pos, ele, ini(x.info, x.dir), eIni(x.info, x.dir)) + custoVarrer(x.info, x.dir)
+            pos = fim(x.info, x.dir); ele = eFim(x.info, x.dir)
+        }
+        if (destino != null) c += custoAndar(pos, ele, destino.p, destino.e)
+        return c
+    }
+
+    fun otimizar(trechos: List<TrechoEntity>, origem: Local, destino: Local?): List<Passada> {
+        val lista = mutableListOf<It>()
+        trechos.forEach { t ->
+            val info = Info(t, t.pontos())
+            for (lado in 0 until t.lados.coerceIn(1, 2)) if (!t.ladoFeito(lado)) lista.add(It(info, lado, 0))
+        }
+        if (lista.isEmpty()) return emptyList()
+
+        // 1) Começa pelo mais perto em esforço
+        var seq = mutableListOf<It>()
+        var pos = origem.p
+        var ele = origem.e
+        while (lista.isNotEmpty()) {
+            var best = 0
+            var bestDir = 0
+            var bestC = Double.MAX_VALUE
+            for (i in lista.indices) for (d in 0..1) {
+                val inf = lista[i].info
+                val c = custoAndar(pos, ele, ini(inf, d), eIni(inf, d)) + custoVarrer(inf, d)
+                if (c < bestC) { bestC = c; best = i; bestDir = d }
+            }
+            val x = lista.removeAt(best).copy(dir = bestDir)
+            seq.add(x)
+            pos = fim(x.info, x.dir); ele = eFim(x.info, x.dir)
+        }
+
+        // 2) Melhora: virar sentido, inverter blocos (2-opt) e mudar passadas de lugar
+        var atual = custoTotal(seq, origem, destino)
+        val n = seq.size
+        var voltas = 0
+        var melhorou = true
+        val inicioCalc = System.currentTimeMillis()
+        fun tentar(nova: MutableList<It>): Boolean {
+            val c = custoTotal(nova, origem, destino)
+            if (c < atual - 0.5) { seq = nova; atual = c; melhorou = true; return true }
+            return false
+        }
+        while (melhorou && voltas++ < 40 && System.currentTimeMillis() - inicioCalc < 6000) {
+            melhorou = false
+            for (a in 0 until n) {
+                val v = seq.toMutableList()
+                v[a] = v[a].copy(dir = 1 - v[a].dir)
+                tentar(v)
+            }
+            for (i in 0 until n - 1) for (j in i + 1 until n) {
+                val nova = ArrayList<It>(n)
+                nova.addAll(seq.subList(0, i))
+                for (k in j downTo i) nova.add(seq[k].copy(dir = 1 - seq[k].dir))
+                nova.addAll(seq.subList(j + 1, n))
+                tentar(nova)
+            }
+            for (f in 0 until n) for (g in 0 until n) {
+                if (g == f || g == f + 1) continue
+                val w = seq.toMutableList()
+                val x = w.removeAt(f)
+                w.add(if (g > f) g - 1 else g, x)
+                tentar(w)
+            }
+        }
+        return seq.map { Passada(it.info.t.id, it.lado, it.dir) }
+    }
+
+    fun resumo(plano: List<Passada>, trechos: List<TrechoEntity>, origem: Local, destino: Local?): PlanoRota {
+        val mapa = trechos.associateBy { it.id }
+        var varrer = 0.0
+        var vazio = 0.0
+        var pos = origem.p
+        plano.forEach { p ->
+            val t = mapa[p.trechoId] ?: return@forEach
+            val pts = orientado(t, p.dir)
+            vazio += Geo.dist(pos, pts.first()) * DESVIO
+            varrer += Geo.comprimento(pts)
+            pos = pts.last()
+        }
+        if (destino != null) vazio += Geo.dist(pos, destino.p) * DESVIO
+        // Varrição manual de sarjeta ~1,1 km/h; andando com o carrinho ~3,5 km/h
+        val min = varrer / 1100.0 * 60.0 + vazio / 3500.0 * 60.0
+        return PlanoRota(plano, varrer, vazio, min.roundToInt())
+    }
+
+    fun orientado(t: TrechoEntity, dir: Int): List<Ponto> = if (dir == 0) t.pontos() else t.pontos().reversed()
+
+    /** Lado da sarjeta para quem anda no sentido da passada. */
+    fun ladoDaMao(lado: Int, dir: Int): String = if ((lado == 0) == (dir == 0)) "direita" else "esquerda"
+
+    /** Menor caminho seguindo as ruas de mesmo nome (desenho do OpenStreetMap). */
+    fun caminhoNasRuas(ways: List<List<Ponto>>, a: Ponto, b: Ponto): List<Ponto>? {
+        val idx = HashMap<String, Int>()
+        val nos = ArrayList<Ponto>()
+        val viz = ArrayList<MutableList<Pair<Int, Double>>>()
+        fun chave(p: Ponto) = "%.7f,%.7f".format(java.util.Locale.US, p.lat, p.lon)
+        fun no(p: Ponto): Int = idx.getOrPut(chave(p)) { nos.add(p); viz.add(mutableListOf()); nos.size - 1 }
+        ways.forEach { w ->
+            for (i in w.indices) {
+                val k = no(w[i])
+                if (i > 0) {
+                    val k0 = no(w[i - 1])
+                    val d = Geo.dist(w[i - 1], w[i])
+                    viz[k].add(k0 to d); viz[k0].add(k to d)
+                }
+            }
+        }
+        if (nos.isEmpty()) return null
+        fun maisPerto(p: Ponto): Pair<Int, Double> {
+            var bi = 0; var bd = Double.MAX_VALUE
+            nos.forEachIndexed { i, q -> val d = Geo.dist(p, q); if (d < bd) { bd = d; bi = i } }
+            return bi to bd
+        }
+        val (s, ds) = maisPerto(a)
+        val (t, dt) = maisPerto(b)
+        if (ds > 60 || dt > 60) return null
+        val dist = DoubleArray(nos.size) { Double.MAX_VALUE }
+        val prev = IntArray(nos.size) { -1 }
+        dist[s] = 0.0
+        val fila = PriorityQueue<Pair<Int, Double>>(compareBy { it.second })
+        fila.add(s to 0.0)
+        while (fila.isNotEmpty()) {
+            val (u, du) = fila.poll()!!
+            if (du > dist[u]) continue
+            if (u == t) break
+            for ((v, w) in viz[u]) {
+                val nd = du + w
+                if (nd < dist[v]) { dist[v] = nd; prev[v] = u; fila.add(v to nd) }
+            }
+        }
+        if (dist[t] == Double.MAX_VALUE) return null
+        val cam = ArrayList<Ponto>()
+        var c = t
+        while (c != -1) { cam.add(0, nos[c]); c = prev[c] }
+        if (cam.size < 2) return null
+        // Começa e termina exatamente onde a pessoa tocou
+        cam[0] = Geo.projetar(a, cam).ponto
+        cam[cam.size - 1] = Geo.projetar(b, cam).ponto
+        return cam
+    }
+}

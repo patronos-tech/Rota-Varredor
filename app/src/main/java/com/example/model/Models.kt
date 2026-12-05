@@ -73,3 +73,50 @@ data class SugestaoAprendizado(
     val ganhoEstimado: String,
     val tipo: String
 )
+
+/* ---------- Rota do carrinho ao carrinho ---------- */
+
+data class Ponto(val lat: Double, val lon: Double)
+
+/** Uma passada = varrer UMA sarjeta de um trecho, num sentido (dir 0 = sentido do desenho, 1 = contrário). */
+data class Passada(val trechoId: String, val lado: Int, val dir: Int)
+
+data class PlanoRota(
+    val passadas: List<Passada>,
+    val metrosVarrendo: Double,
+    val metrosVazio: Double,
+    val minutos: Int
+)
+
+enum class FaseExecucao { INDO, VARRENDO, VOLTANDO }
+
+data class ExecucaoRota(
+    val setorId: String,
+    val plano: List<Passada>,
+    val indice: Int = 0,
+    val fase: FaseExecucao = FaseExecucao.INDO,
+    val inicio: Long = System.currentTimeMillis(),
+    val inicioPassada: Long = System.currentTimeMillis(),
+    val metros: Double = 0.0,
+    val progresso: Double = 0.0,
+    val fora: Boolean = false,
+    val pulados: List<String> = emptyList()
+)
+
+enum class ModoMapa { VER, MONTAR, CARRINHO, DEVOLUCAO }
+
+data class Montagem(
+    val a: Ponto? = null,
+    val b: Ponto? = null,
+    val nome: String? = null,
+    val caminho: List<Ponto>? = null,
+    val buscando: Boolean = false,
+    val reto: Boolean = false
+)
+
+data class AvisoGps(
+    val status: StatusGpsAlerta,
+    val titulo: String,
+    val detalhe: String,
+    val metros: Double = 0.0
+)

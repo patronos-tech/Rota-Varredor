@@ -21,7 +21,20 @@ data class SetorEntity(
     val pontoDevolucaoNome: String,
     val status: StatusSetor = StatusSetor.PRONTO,
     val dataCriacao: Long = System.currentTimeMillis(),
-    val dataAtualizacao: Long = System.currentTimeMillis()
+    val dataAtualizacao: Long = System.currentTimeMillis(),
+    /** Dias da semana: 0 = domingo ... 6 = sábado, separados por vírgula. Ex.: "3,6" = quarta e sábado */
+    val diasSemana: String = "",
+    val periodo: String = "",
+    val subprefeitura: String = "",
+    val validade: String = "",
+    val enderecoCarrinho: String = "",
+    val carrinhoConfirmado: Boolean = false,
+    val geocodificado: Boolean = false,
+    val devolucaoSeparada: Boolean = false,
+    val elevCarrinho: Double? = null,
+    val elevDevolucao: Double? = null,
+    /** Fotos da folha da Prefeitura (nomes de recurso), separadas por vírgula */
+    val folhas: String = ""
 )
 
 @Entity(tableName = "ruas")
@@ -49,7 +62,14 @@ data class TrechoEntity(
     val numFinalEstimado: Int,
     val distanciaEstimadaMetros: Double,
     val status: StatusTrecho = StatusTrecho.PENDENTE,
-    val geometriaJson: String = "[]"
+    /** Desenho da rua: [[lat,lon],[lat,lon],...] */
+    val geometriaJson: String = "[]",
+    /** 2 = as duas sarjetas, 1 = só um lado */
+    val lados: Int = 2,
+    /** Lados já varridos hoje (bit 0 = 1º lado, bit 1 = 2º lado) */
+    val ladosFeitos: Int = 0,
+    val elevInicio: Double? = null,
+    val elevFim: Double? = null
 )
 
 @Entity(tableName = "execucoes_trecho")

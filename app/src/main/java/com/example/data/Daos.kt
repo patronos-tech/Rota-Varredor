@@ -19,6 +19,15 @@ interface SetorDao {
 
     @Update
     suspend fun updateSetor(setor: SetorEntity)
+
+    @Query("SELECT COUNT(*) FROM setores")
+    suspend fun contar(): Int
+
+    @Query("SELECT * FROM setores")
+    suspend fun getAllSetoresSync(): List<SetorEntity>
+
+    @Query("DELETE FROM setores WHERE id = :id")
+    suspend fun deleteSetor(id: String)
 }
 
 @Dao
@@ -52,6 +61,15 @@ interface TrechoDao {
 
     @Query("UPDATE trechos SET status = :status WHERE id = :trechoId")
     suspend fun updateStatus(trechoId: String, status: String)
+
+    @Query("DELETE FROM trechos WHERE id = :id")
+    suspend fun deleteTrecho(id: String)
+
+    @Query("DELETE FROM trechos WHERE setorId = :setorId")
+    suspend fun deleteTrechosDoSetor(setorId: String)
+
+    @Query("UPDATE trechos SET ladosFeitos = 0, status = 'PENDENTE' WHERE setorId = :setorId")
+    suspend fun zerarProgresso(setorId: String)
 }
 
 @Dao

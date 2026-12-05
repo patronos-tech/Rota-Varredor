@@ -12,6 +12,8 @@ import androidx.compose.ui.Modifier
 import com.example.ui.screens.HomeScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.viewmodel.RotaVarredorViewModel
+import org.osmdroid.config.Configuration
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
@@ -19,6 +21,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Mapa (OpenStreetMap): identificação do app e cache das partes do mapa no próprio celular
+        Configuration.getInstance().apply {
+            load(applicationContext, getSharedPreferences("osmdroid", MODE_PRIVATE))
+            userAgentValue = "RotaVarredor/2.0 (" + packageName + ")"
+            osmdroidBasePath = File(cacheDir, "osmdroid")
+            osmdroidTileCache = File(cacheDir, "osmdroid/tiles")
+        }
         enableEdgeToEdge()
         setContent {
             MyApplicationTheme {
