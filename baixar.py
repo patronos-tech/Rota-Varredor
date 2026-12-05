@@ -11,7 +11,7 @@ def nominatim(q):
     except Exception as e:
         return [{"erro": str(e)}]
 def overpass(q):
-    for u in ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]:
+    for u in ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]:
         try:
             d = urllib.parse.urlencode({"data": q}).encode()
             return json.load(urllib.request.urlopen(urllib.request.Request(u, data=d, headers=UA), timeout=180))
@@ -30,9 +30,9 @@ for k, qs in geo.items():
     # centro = mediana para ignorar resultado errado
     pts.sort(key=lambda p: p["lat"]); lat = pts[len(pts)//2]["lat"]
     pts.sort(key=lambda p: p["lon"]); lon = pts[len(pts)//2]["lon"]
-    q = f'[out:json][timeout:170];way(around:1600,{lat},{lon})[highway][name];out tags geom;'
+    q = f'[out:json][timeout:170];way(around:1100,{lat},{lon})[highway][name];out tags geom;'
     r = {"elements": []}
-    for tentativa in range(4):
+    for tentativa in range(6):
         r = overpass(q)
         if r.get("elements"): break
         time.sleep(30)
