@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rota Varredor</title>
+<meta name="theme-color" content="#18213d">
+<meta name="description" content="Rota de varrição: do carrinho ao carrinho, com o menor esforço.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-180.png">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topo">
+  <img src="icons/icon-192.png" alt="" class="logo">
+  <div class="topo-txt">
+    <strong>Rota Varredor</strong>
+    <button id="btnSetor" class="setor-chip" aria-label="Trocar setor">—</button>
+  </div>
+  <span id="gpsChip" class="gps-chip off">GPS</span>
+</header>
+
+<main>
+  <!-- HOJE -->
+  <section id="v-hoje" class="view ativo">
+    <div id="hojeCards"></div>
+  </section>
+
+  <!-- MAPA -->
+  <section id="v-mapa" class="view">
+    <div id="mapa"></div>
+    <div id="modoBar" class="modo-bar"></div>
+    <div id="painel" class="painel"></div>
+  </section>
+
+  <!-- TRECHOS -->
+  <section id="v-trechos" class="view rolar">
+    <div class="pad">
+      <h2>Trechos do setor</h2>
+      <p class="sub">Cada trecho é um pedaço de rua do mapa de papel. "2 lados" = as duas sarjetas.</p>
+      <div id="listaTrechos"></div>
+      <button class="btn grande" id="btnIrMontar">+ Adicionar trechos no mapa</button>
+    </div>
+  </section>
+
+  <!-- PAPEL -->
+  <section id="v-papel" class="view rolar">
+    <div class="pad">
+      <h2>Mapa oficial do setor</h2>
+      <p class="sub">Foto da folha da Prefeitura. Toque para ampliar.</p>
+      <div id="papelImgs"></div>
+    </div>
+  </section>
+
+  <!-- MAIS -->
+  <section id="v-mais" class="view rolar">
+    <div class="pad" id="maisConteudo"></div>
+  </section>
+</main>
+
+<nav class="abas" role="tablist">
+  <button data-v="hoje" class="ativo"><svg viewBox="0 0 24 24"><path d="M12 3 3 10v11h6v-6h6v6h6V10z"/></svg>Hoje</button>
+  <button data-v="mapa"><svg viewBox="0 0 24 24"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2zm0 2.2 6 2v11.6l-6-2z"/></svg>Mapa</button>
+  <button data-v="trechos"><svg viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h10v2H4z"/></svg>Trechos</button>
+  <button data-v="papel"><svg viewBox="0 0 24 24"><path d="M6 2h9l5 5v15H6zm8 1.5V8h4.5z"/></svg>Papel</button>
+  <button data-v="mais"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>Mais</button>
+</nav>
+
+<div id="dlg" class="dlg" hidden><div class="dlg-box" id="dlgBox"></div></div>
+<div id="toast" class="toast" hidden></div>
+<div id="zoom" class="zoom" hidden><img alt="Mapa ampliado"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="route.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
