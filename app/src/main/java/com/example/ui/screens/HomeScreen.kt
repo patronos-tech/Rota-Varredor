@@ -56,7 +56,7 @@ fun HomeScreen(viewModel: RotaVarredorViewModel) {
         val s = setor
         val (titulo, sub) = when {
             execucao != null -> "Varrendo agora" to (s?.codigo ?: "")
-            aba == 1 -> "Setor" to (s?.let { listOfNotNull(it.subprefeitura.ifBlank { null }, if (it.lote.isNotBlank()) "Lote ${it.lote}" else null).joinToString(" · ") } ?: "")
+            aba == 1 -> "Setor" to (s?.let { listOfNotNull(it.codigo, it.subprefeitura.ifBlank { null }).joinToString(" · ") } ?: "")
             aba == 2 -> "Histórico" to "Seus dias de varrição"
             else -> "Rota Varredor" to (s?.let { it.codigo + (if (it.subprefeitura.isNotBlank()) " · ${it.subprefeitura}" else "") } ?: "Carregando…")
         }
