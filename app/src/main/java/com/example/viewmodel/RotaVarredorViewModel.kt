@@ -163,7 +163,9 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
                 if (forcar != null && forcar != codigo) continue
                 val s = repository.setor(codigo) ?: continue
                 achou = true
-                if (forcar != null || repository.trechosSync(codigo).isEmpty()) {
+                val atuais = repository.trechosSync(codigo)
+                val mexeu = prefs.getBoolean("editou_$codigo", false)
+                if (forcar != null || atuais.isEmpty() || !mexeu) {
                     val lt = so.getJSONArray("trechos")
                     val novos = (0 until lt.length()).mapNotNull { k ->
                         val to = lt.getJSONObject(k)
@@ -171,7 +173,8 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
                         val pts = (0 until pa.length()).map { j -> val q = pa.getJSONArray(j); Ponto(q.getDouble(0), q.getDouble(1)) }
                         if (pts.size < 2) null else novoTrecho(codigo, to.optString("nome", "Trecho ${k + 1}"), pts, to.optInt("lados", 2), k + 1)
                     }
-                    if (forcar != null) repository.trocarTrechosDoSetor(codigo, novos) else repository.salvarTrechos(novos)
+                    repository.trocarTrechosDoSetor(codigo, novos)
+                    prefs.edit().putBoolean("editou_$codigo", false).apply()
                 }
                 val c = so.optJSONArray("carrinho")
                 if (!s.carrinhoConfirmado && c != null) {
@@ -523,6 +526,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
 
     fun salvarTrechoMontado(nome: String, lados: Int) {
         val s = setorAtivo.value ?: return
+        prefs.edit().putBoolean("editou_${s.id}", true).apply()
         val m = _montagem.value
         val cam = m.caminho ?: return
         val nomeFinal = nome.trim().ifBlank { m.nome ?: "Trecho ${trechos.value.size + 1}" }
@@ -553,6 +557,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun editarTrecho(t: TrechoEntity, nome: String, lados: Int) {
+        prefs.edit().putBoolean("editou_${t.setorId}", true).apply()
         viewModelScope.launch {
             repository.salvarTrecho(t.copy(nomeRua = nome.trim().ifBlank { t.nomeRua }, ruaId = nome.trim().ifBlank { t.ruaId }, lados = lados.coerceIn(1, 2)))
         }
@@ -560,6 +565,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
 
     fun apagarTrecho(t: TrechoEntity) {
         if (_execucao.value != null) return avisar("Não dá para apagar durante a varrição.")
+        prefs.edit().putBoolean("editou_${t.setorId}", true).apply()
         viewModelScope.launch { repository.apagarTrecho(t.id) }
     }
 
@@ -917,6 +923,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
                     elevFim = ele?.optDouble(1)?.takeIf { !it.isNaN() }
                 )
             }
+            prefs.edit().putBoolean("editou_$codigo", true).apply()
             viewModelScope.launch {
                 repository.salvarSetor(setor)
                 repository.trocarTrechosDoSetor(codigo, novos)
