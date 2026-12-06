@@ -45,10 +45,10 @@ fun GpsAlertBanner(
 ) {
     val backgroundColor by animateColorAsState(
         targetValue = when (status) {
-            StatusGpsAlerta.VERDE -> Color(0xFF059669)   // Green 600
-            StatusGpsAlerta.AMARELO -> Color(0xFFD97706) // Amber 600
-            StatusGpsAlerta.VERMELHO -> Color(0xFFDC2626) // Red 600
-            StatusGpsAlerta.CINZA -> Color(0xFF475569)   // Slate 600
+            StatusGpsAlerta.VERDE -> Color(0xFF16A34A)
+            StatusGpsAlerta.AMARELO -> Color(0xFFEA580C)
+            StatusGpsAlerta.VERMELHO -> Color(0xFFDC2626)
+            StatusGpsAlerta.CINZA -> Color(0xFF06301F)
         },
         label = "alert_color"
     )

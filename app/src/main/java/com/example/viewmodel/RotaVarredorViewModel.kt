@@ -16,6 +16,7 @@ import com.example.service.Geo
 import com.example.service.GpsTrackerManager
 import com.example.service.OsmService
 import com.example.service.RouteEngine
+import com.example.service.Voz
 import com.example.service.ladosPendentes
 import com.example.service.pontos
 import kotlinx.coroutines.Dispatchers
@@ -94,14 +95,32 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
     private val _calculando = MutableStateFlow(false)
     val calculando: StateFlow<Boolean> = _calculando.asStateFlow()
 
+    /* Voz: fala as instruções */
+    private val voz = Voz(application)
+    private val _vozLigada = MutableStateFlow(prefs.getBoolean("voz", true))
+    val vozLigada: StateFlow<Boolean> = _vozLigada.asStateFlow()
+
+    /* Turno de trabalho (minutos desde 0h). Padrão 6h às 11h. */
+    private val _turno = MutableStateFlow(prefs.getInt("turno_ini", 360) to prefs.getInt("turno_fim", 660))
+    val turno: StateFlow<Pair<Int, Int>> = _turno.asStateFlow()
+
+    /** Ritmo de varrição da pessoa (km/h de sarjeta), aprendido com o que ela já fez. Começa na média de SP. */
+    val ritmoVarrer: StateFlow<Double> = execucoes.map { l ->
+        val v = l.filter { it.duracaoSegundos >= 60 && it.distanciaPercorridaMetros >= 20 }
+            .takeLast(40)
+            .map { it.distanciaPercorridaMetros / it.duracaoSegundos * 3.6 }
+            .sorted()
+        if (v.size < 5) RouteEngine.KMH_VARRER else v[v.size / 2].coerceIn(0.5, 2.5)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, RouteEngine.KMH_VARRER)
+
     /** Prévia da rota (ordem das ruas) para o setor escolhido. */
-    val plano: StateFlow<PlanoRota?> = combine(setorAtivo, trechos) { s, t -> s to t }
-        .mapLatest { (s, t) ->
+    val plano: StateFlow<PlanoRota?> = combine(setorAtivo, trechos, ritmoVarrer) { s, t, r -> Triple(s, t, r) }
+        .mapLatest { (s, t, r) ->
             if (s == null || t.isEmpty()) null else withContext(Dispatchers.Default) {
                 val o = origem(s)
                 val d = destino(s)
                 val seq = RouteEngine.otimizar(t, o, d)
-                RouteEngine.resumo(seq, t, o, d)
+                RouteEngine.resumo(seq, t, o, d, r)
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
@@ -220,6 +239,65 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         geometriaJson = Geo.paraJson(pts),
         lados = lados.coerceIn(1, 2)
     )
+
+    /* ---------- Voz, turno, lados e previsão ---------- */
+    fun alternarVoz(ligar: Boolean) {
+        _vozLigada.value = ligar
+        voz.ligada = ligar
+        prefs.edit().putBoolean("voz", ligar).apply()
+        if (ligar) voz.falar("Voz ligada.")
+    }
+
+    private fun falar(texto: String) {
+        voz.ligada = _vozLigada.value
+        voz.falar(texto)
+    }
+
+    fun definirTurno(inicioMin: Int, fimMin: Int) {
+        val ini = inicioMin.coerceIn(0, 23 * 60 + 30)
+        val fim = fimMin.coerceIn(ini + 30, 24 * 60)
+        _turno.value = ini to fim
+        prefs.edit().putInt("turno_ini", ini).putInt("turno_fim", fim).apply()
+    }
+
+    /** Muda todos os trechos do setor para 2 lados ou 1 lado de uma vez. */
+    fun definirLadosDoSetor(lados: Int) {
+        val s = setorAtivo.value ?: return
+        if (_execucao.value != null) return avisar("Encerre a varrição antes.")
+        val n = lados.coerceIn(1, 2)
+        prefs.edit().putBoolean("editou_${s.id}", true).apply()
+        viewModelScope.launch {
+            repository.salvarTrechos(repository.trechosSync(s.id).map { it.copy(lados = n) })
+            avisar(if (n == 2) "Setor com os 2 lados de cada rua." else "Setor com 1 lado por rua.")
+        }
+    }
+
+    /** Minutos que faltam e hora prevista de término da varrição em andamento. */
+    fun previsao(ex: ExecucaoRota): Pair<Int, Long> {
+        val s = setorAtivo.value ?: return 0 to System.currentTimeMillis()
+        val resto = ex.plano.drop(ex.indice)
+        val pos = posicaoAtual.value
+        val o = if (pos != null) RouteEngine.Local(ponto(pos), null) else origem(s)
+        val min = RouteEngine.estimarMinutos(resto, trechos.value, o, destino(s), ritmoVarrer.value)
+        return min to System.currentTimeMillis() + min * 60_000L
+    }
+
+    /** Hora de fim do turno de hoje, em milissegundos. */
+    fun fimDoTurnoHoje(): Long {
+        val c = Calendar.getInstance()
+        c.set(Calendar.HOUR_OF_DAY, _turno.value.second / 60)
+        c.set(Calendar.MINUTE, _turno.value.second % 60)
+        c.set(Calendar.SECOND, 0)
+        return c.timeInMillis
+    }
+
+    private fun descreverPassada(p: Passada, t: TrechoEntity): String =
+        if (t.lados.coerceIn(1, 2) == 1) "${t.nomeRua}." else "${t.nomeRua}, sarjeta à sua ${RouteEngine.ladoDaMao(p.lado, p.dir)}."
+
+    override fun onCleared() {
+        voz.encerrar()
+        super.onCleared()
+    }
 
     /* ---------- Utilidades ---------- */
     private fun app() = getApplication<Application>()
@@ -597,6 +675,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
             _execucao.value = ExecucaoRota(setorId = s.id, plano = seq)
             salvarExecucao()
             vibrar(80)
+            passadaAtual()?.let { (p, t) -> falar("Rota iniciada. ${seq.size} lados. Primeiro: ${descreverPassada(p, t)} Siga a linha azul até o começo.") }
             posicaoAtual.value?.let { acompanhar(it) }
         }
     }
@@ -658,6 +737,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
                     _execucao.value = ex.copy(metros = metros, fase = FaseExecucao.VARRENDO, inicioPassada = System.currentTimeMillis())
                     _aviso.value = AvisoGps(StatusGpsAlerta.VERDE, "PODE VARRER", "${trecho.nomeRua} · sarjeta à sua ${RouteEngine.ladoDaMao(passada.lado, passada.dir)}")
                     vibrar(150)
+                    falar("Pode varrer. " + descreverPassada(passada, trecho))
                 } else {
                     _execucao.value = ex.copy(metros = metros)
                     _aviso.value = AvisoGps(StatusGpsAlerta.AMARELO, "VÁ ATÉ O COMEÇO", "Siga a linha azul até o início da ${trecho.nomeRua}.", d0)
@@ -671,7 +751,10 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
                     concluirPassada(auto = true)
                     return
                 }
-                if (fora && !ex.fora) vibrar(300, 150, 300)
+                if (fora && !ex.fora) {
+                    vibrar(300, 150, 300)
+                    falar("Atenção: você saiu da ${trecho.nomeRua}.")
+                }
                 _execucao.value = ex.copy(metros = metros, fora = fora, progresso = prog)
                 _aviso.value = if (fora) {
                     AvisoGps(StatusGpsAlerta.VERMELHO, "FORA DA ROTA", "Você saiu da ${trecho.nomeRua}. Volte para a linha laranja.", pr.distancia)
@@ -704,6 +787,11 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         _execucao.value = ex.copy(indice = novoIndice, fase = fase, inicioPassada = System.currentTimeMillis(), progresso = 0.0, fora = false)
         salvarExecucao()
         if (auto) vibrar(100, 60, 100) else vibrar(60)
+        if (fase == FaseExecucao.VOLTANDO) falar("Último lado feito. Agora leve o carrinho de volta.")
+        else prox?.let { (p2, t2) ->
+            val mesma = atual != null && atual.second.id == t2.id
+            falar("Lado concluído. " + if (mesma) "Agora o outro lado da mesma rua." else "Agora: " + descreverPassada(p2, t2))
+        }
         avisar(
             when {
                 fase == FaseExecucao.VOLTANDO -> "Último lado feito! Agora leve o carrinho de volta."
@@ -735,6 +823,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
             pulados = ex.pulados + "${atual?.second?.nomeRua ?: "?"} ($motivo)"
         )
         salvarExecucao()
+        passadaAtual()?.let { (p2, t2) -> falar("Pulado. Próximo: " + descreverPassada(p2, t2)) }
         posicaoAtual.value?.let { acompanhar(it) }
     }
 
@@ -790,6 +879,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         prefs.edit().remove("execucao").apply()
         _resultado.value = h
         _aviso.value = AvisoGps(StatusGpsAlerta.CINZA, if (chegou) "SETOR CONCLUÍDO" else "VARRIÇÃO ENCERRADA", "Bom trabalho!")
+        falar(if (chegou) "Setor concluído. Bom trabalho!" else "Varrição encerrada.")
     }
 
     fun fecharResultado() {

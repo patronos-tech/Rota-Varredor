@@ -161,21 +161,21 @@ private fun desenhar(mv: MapView, d: DadosMapa, eventos: MapEventsOverlay, estad
         val parcial = !feito && t.ladosFeitos != 0
         mv.overlays.add(linha(pts, 0xFFFFFFFF.toInt(), 9f))
         val cor = when {
-            feito -> 0xFF10B981.toInt()
-            emRota -> 0xFF64748B.toInt()
-            else -> 0xFF1E3A8A.toInt()
+            feito -> 0xFF16A34A.toInt()
+            emRota -> 0xFF5F8F7A.toInt()
+            else -> 0xFF0E5A3C.toInt()
         }
         mv.overlays.add(linha(pts, cor, 5f, parcial))
         val n = d.ordem[t.id]
         if (n != null && !emRota) {
-            mv.overlays.add(marcador(Geo.pontoNoAvanco(pts, Geo.comprimento(pts) / 2), icone(ctx, n.toString(), if (feito) 0xFF10B981.toInt() else 0xFF1E3A8A.toInt(), 13)))
+            mv.overlays.add(marcador(Geo.pontoNoAvanco(pts, Geo.comprimento(pts) / 2), icone(ctx, n.toString(), if (feito) 0xFF16A34A.toInt() else 0xFF0E5A3C.toInt(), 13)))
         }
     }
 
     // Lado que está sendo varrido agora, com setas mostrando o sentido
     d.destaque?.let { pts ->
         mv.overlays.add(linha(pts, 0xFFFFFFFF.toInt(), 13f))
-        mv.overlays.add(linha(pts, 0xFFF59E0B.toInt(), 9f))
+        mv.overlays.add(linha(pts, 0xFFF97316.toInt(), 9f))
         val total = Geo.comprimento(pts)
         listOf(0.2, 0.5, 0.8).forEach { f ->
             val p = Geo.pontoNoAvanco(pts, total * f)
@@ -183,20 +183,20 @@ private fun desenhar(mv: MapView, d: DadosMapa, eventos: MapEventsOverlay, estad
         }
     }
     // Caminho até o começo do próximo lado / até o carrinho
-    d.guia?.let { mv.overlays.add(linha(it, 0xFF2563EB.toInt(), 4f, tracejada = true)) }
+    d.guia?.let { mv.overlays.add(linha(it, 0xFF0E5A3C.toInt(), 4f, tracejada = true)) }
 
     // Montagem de trecho
     if (d.modo == ModoMapa.MONTAR) {
-        d.montagem.ruaEscolhida?.forEach { w -> mv.overlays.add(linha(w, 0x9938BDF8.toInt(), 14f)) }
-        d.montagem.caminho?.let { mv.overlays.add(linha(it, 0xFFF59E0B.toInt(), 8f)) }
-        d.montagem.a?.let { mv.overlays.add(marcador(it, icone(ctx, "1", 0xFF16A34A.toInt(), 15))) }
-        d.montagem.b?.let { mv.overlays.add(marcador(it, icone(ctx, "2", 0xFFDC2626.toInt(), 15))) }
+        d.montagem.ruaEscolhida?.forEach { w -> mv.overlays.add(linha(w, 0x99F97316.toInt(), 14f)) }
+        d.montagem.caminho?.let { mv.overlays.add(linha(it, 0xFFEA580C.toInt(), 8f)) }
+        d.montagem.a?.let { mv.overlays.add(marcador(it, icone(ctx, "1", 0xFF0E5A3C.toInt(), 15))) }
+        d.montagem.b?.let { mv.overlays.add(marcador(it, icone(ctx, "2", 0xFFEA580C.toInt(), 15))) }
     }
 
     // Carrinho
     d.carrinho?.let { mv.overlays.add(marcador(it, icone(ctx, "C", 0xFFEA580C.toInt(), 17))) }
     if (d.devolucao != null && d.carrinho != null && Geo.dist(d.devolucao, d.carrinho) > 5) {
-        mv.overlays.add(marcador(d.devolucao, icone(ctx, "E", 0xFF7C3AED.toInt(), 17)))
+        mv.overlays.add(marcador(d.devolucao, icone(ctx, "E", 0xFF0E5A3C.toInt(), 17)))
     }
 
     // Você
@@ -290,7 +290,7 @@ private fun seta(ctx: Context, graus: Float): BitmapDrawable {
         }
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         p.style = Paint.Style.FILL
-        p.color = 0xFFB45309.toInt()
+        p.color = 0xFF0E5A3C.toInt()
         c.drawPath(path, p)
         p.style = Paint.Style.STROKE
         p.strokeWidth = 2 * dens

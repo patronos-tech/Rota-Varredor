@@ -4,274 +4,150 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.HistoricoSessaoEntity
-import com.example.model.EstatisticaRua
-import com.example.model.SugestaoAprendizado
+import com.example.ui.components.*
+import com.example.ui.theme.RV
 import com.example.viewmodel.RotaVarredorViewModel
 import java.text.SimpleDateFormat
-import java.util.*
+import java.util.Date
+import java.util.Locale
 
 @Composable
-fun HistoryAnalyticsScreen(
-    viewModel: RotaVarredorViewModel,
-    modifier: Modifier = Modifier
-) {
-    val historicos by viewModel.historicoSessoes.collectAsState()
-    val estatisticas by viewModel.estatisticasRuas.collectAsState()
-    val sugestoes by viewModel.sugestoesAprendizado.collectAsState()
+fun HistoryAnalyticsScreen(viewModel: RotaVarredorViewModel, modifier: Modifier = Modifier) {
+    val sessoes by viewModel.historicoSessoes.collectAsState(initial = emptyList())
+    val ruas by viewModel.estatisticasRuas.collectAsState()
+    val ritmo by viewModel.ritmoVarrer.collectAsState()
+    val setor by viewModel.setorAtivo.collectAsState()
 
-    var tabSelecionada by remember { mutableStateOf(0) }
-    val tabs = listOf("Aprendizado & IA", "Métricas por Rua", "Histórico de Turnos")
+    val lentas = remember(ruas) {
+        ruas.filter { it.tempoMedioSegundos > 0 && it.distanciaMediaMetros > 20 }
+            .sortedByDescending { it.tempoMedioSegundos }
+            .take(5)
+    }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp)
     ) {
-        // Tab selector
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-        ) {
-            TabRow(
-                selectedTabIndex = tabSelecionada,
-                containerColor = Color.Transparent
-            ) {
-                tabs.forEachIndexed { index, titulo ->
-                    Tab(
-                        selected = (tabSelecionada == index),
-                        onClick = { tabSelecionada = index },
-                        text = { Text(titulo, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                    )
-                }
+        // Resumo
+        item {
+            val tempoMedio = if (sessoes.isNotEmpty()) sessoes.sumOf { it.tempoTotalSegundos } / sessoes.size / 60 else 0L
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NumeroRV("${sessoes.size}", "dias varridos", Icons.Filled.Event, Modifier.weight(1f))
+                NumeroRV(if (tempoMedio > 0) minutosTexto(tempoMedio) else "–", "por dia", Icons.Filled.Schedule, Modifier.weight(1f))
+                NumeroRV(metrosTexto(sessoes.sumOf { it.distanciaTotalMetros }), "varridos", Icons.Filled.Straighten, Modifier.weight(1f))
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        // Ritmo usado nas previsões
+        item {
+            CartaoRV {
+                TituloCartao(Icons.Filled.Speed, "Seu ritmo de varrição", "As previsões de horário usam este número") {
+                    SeloRV("%.2f km/h".format(ritmo).replace('.', ','))
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    if (sessoes.isEmpty()) "Ainda é uma média de São Paulo. Depois de alguns dias de varrição o app aprende o seu ritmo e a previsão fica mais certa."
+                    else "Calculado pelas suas últimas ruas varridas. Quanto mais você usa, mais certa fica a previsão.",
+                    color = RV.TextoSuave, fontSize = 12.5.sp, lineHeight = 17.sp
+                )
+            }
+        }
 
-        when (tabSelecionada) {
-            0 -> {
-                // Statistical Learning Insights
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    item {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Insights,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(32.dp)
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        text = "Motor de Aprendizado Estatístico",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 15.sp,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = "O sistema analisa dados reais de campo para sugerir rotas com menor desgaste físico e tempo.",
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                    )
-                                }
-                            }
-                        }
+        if (sessoes.isEmpty()) {
+            item {
+                CartaoRV {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        IconeCaixa(Icons.Filled.History, tamanho = 56.dp)
+                        Spacer(Modifier.height(12.dp))
+                        Text("Nenhum dia registrado ainda", color = RV.Branco, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Quando você entregar o carrinho no fim da varrição, o dia aparece aqui com o tempo e as ruas feitas.",
+                            color = RV.TextoSuave, fontSize = 13.sp, textAlign = TextAlign.Center, lineHeight = 18.sp
+                        )
                     }
-
-                    items(sugestoes) { sugestao ->
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = sugestao.titulo,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 15.sp,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = Color(0xFF059669).copy(alpha = 0.15f)
-                                    ) {
-                                        Text(
-                                            text = sugestao.ganhoEstimado,
-                                            color = Color(0xFF059669),
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(6.dp))
-
-                                Text(
-                                    text = sugestao.descricao,
-                                    fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-
-                    item { Spacer(modifier = Modifier.height(40.dp)) }
                 }
             }
+        } else {
+            item { Text("Últimos dias", color = RV.Branco, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 4.dp)) }
+            items(sessoes.sortedByDescending { it.dataInicio }.take(30), key = { it.id }) { SessaoCard(it) }
+        }
 
-            1 -> {
-                // Street Metrics
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(estatisticas) { estatistica ->
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Text(
-                                    text = estatistica.nomeRua,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp
-                                )
-
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column {
-                                        Text("Tempo Médio", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text("${estatistica.tempoMedioSegundos / 60} min", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                    }
-                                    Column {
-                                        Text("Distância Média", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text("${estatistica.distanciaMediaMetros.toInt()}m", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                    }
-                                    Column {
-                                        Text("Trechos", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text("${estatistica.totalTrechos} trechos", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant
-                                ) {
-                                    Text(
-                                        text = "Sentido mais eficiente: ${estatistica.sentidoMaisEficiente}",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
+        if (lentas.isNotEmpty()) {
+            item {
+                CartaoRV {
+                    TituloCartao(Icons.Filled.Timer, "Ruas que mais demoram", setor?.codigo?.let { "Setor $it" })
+                    Spacer(Modifier.height(8.dp))
+                    lentas.forEachIndexed { i, r ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(26.dp).background(RV.LaranjaFundo, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+                                Text("${i + 1}", color = RV.LaranjaClaro, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(r.nomeRua, color = RV.Branco, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Text(metrosTexto(r.distanciaMediaMetros) + " por lado", color = RV.TextoSuave, fontSize = 12.sp)
+                            }
+                            Text(minutosTexto((r.tempoMedioSegundos + 30) / 60), color = RV.Branco, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                     }
-                    item { Spacer(modifier = Modifier.height(40.dp)) }
-                }
-            }
-
-            2 -> {
-                // Historical Sessions
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(historicos) { sessao ->
-                        val sdf = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = sessao.nomeSetor,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 15.sp
-                                    )
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = Color(0xFF059669).copy(alpha = 0.15f)
-                                    ) {
-                                        Text(
-                                            text = "Score ${sessao.eficienciaScore}%",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp,
-                                            color = Color(0xFF059669),
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-
-                                Text(
-                                    text = "Executado em: ${sdf.format(Date(sessao.dataInicio))}",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text("Trechos: ${sessao.trechosCompletados}/${sessao.totalTrechos}", fontSize = 12.sp)
-                                    Text("Distância: ${(sessao.distanciaTotalMetros / 1000.0).let { "%.2f km".format(it) }}", fontSize = 12.sp)
-                                    Text("Duração: ${sessao.tempoTotalSegundos / 3600}h ${(sessao.tempoTotalSegundos % 3600) / 60}m", fontSize = 12.sp)
-                                }
-                            }
-                        }
-                    }
-                    item { Spacer(modifier = Modifier.height(40.dp)) }
                 }
             }
         }
+    }
+}
+
+private val FORMATO_DIA = SimpleDateFormat("EEE, dd/MM", Locale("pt", "BR"))
+
+@Composable
+private fun SessaoCard(h: HistoricoSessaoEntity) {
+    val total = h.totalTrechos.coerceAtLeast(0)
+    val feitos = h.trechosCompletados.coerceIn(0, total.coerceAtLeast(h.trechosCompletados))
+    val fracao = if (total > 0) feitos.toFloat() / total else 0f
+    val completo = total > 0 && feitos >= total
+    CartaoRV(padding = 14.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    FORMATO_DIA.format(Date(h.dataInicio)).replaceFirstChar { it.uppercase() } + " · " + horaTexto(h.dataInicio) + "–" + horaTexto(h.dataFim),
+                    color = RV.Branco, fontWeight = FontWeight.SemiBold, fontSize = 14.sp
+                )
+                Text(h.nomeSetor, color = RV.TextoSuave, fontSize = 12.sp)
+            }
+            if (completo) SeloRV("COMPLETO", Color(0x2E22C55E), RV.VerdeMenta)
+            else SeloRV("$feitos/$total LADOS", RV.LaranjaFundo, RV.LaranjaClaro)
+        }
+        Spacer(Modifier.height(10.dp))
+        BarraRV(fracao, altura = 7.dp)
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            InfoMini(Icons.Filled.Schedule, minutosTexto(h.tempoTotalSegundos / 60))
+            InfoMini(Icons.Filled.Straighten, metrosTexto(h.distanciaTotalMetros))
+            if (h.totalPausas > 0) InfoMini(Icons.Filled.Pause, "${h.totalPausas} pausa" + if (h.totalPausas > 1) "s" else "")
+            if (h.totalOcorrencias > 0) InfoMini(Icons.Filled.Warning, "${h.totalOcorrencias}")
+        }
+    }
+}
+
+@Composable
+private fun InfoMini(icone: androidx.compose.ui.graphics.vector.ImageVector, texto: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.material3.Icon(icone, contentDescription = null, tint = RV.LaranjaClaro, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(texto, color = RV.TextoSuave, fontSize = 12.5.sp)
     }
 }

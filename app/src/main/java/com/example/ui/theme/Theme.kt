@@ -1,59 +1,53 @@
 package com.example.ui.theme
 
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 
-private val DarkColorScheme = darkColorScheme(
-    primary = TealPrimaryContainer,
-    onPrimary = Color(0xFF003731),
-    primaryContainer = TealPrimary,
-    onPrimaryContainer = TealPrimaryContainer,
-    secondary = Color(0xFF4DD0E1),
-    background = DarkBackground,
-    surface = DarkSurface,
-    surfaceVariant = DarkSurfaceVariant,
-    onBackground = DarkOnSurface,
-    onSurface = DarkOnSurface,
-    error = RedOffRoute
+/** Sempre o mesmo visual (fundo verde), com ou sem modo escuro no celular: fica igual para toda a equipe. */
+private val Esquema = darkColorScheme(
+    primary = RV.Laranja,
+    onPrimary = RV.Branco,
+    primaryContainer = RV.LaranjaEscuro,
+    onPrimaryContainer = RV.Branco,
+    secondary = RV.Branco,
+    onSecondary = RV.VerdeTexto,
+    secondaryContainer = RV.FundoClaro,
+    onSecondaryContainer = RV.Branco,
+    tertiary = RV.LaranjaClaro,
+    background = RV.Fundo,
+    onBackground = RV.Branco,
+    surface = RV.Fundo,
+    onSurface = RV.Branco,
+    surfaceVariant = RV.Cartao,
+    onSurfaceVariant = RV.TextoSuave,
+    surfaceContainerLowest = RV.FundoEscuro,
+    surfaceContainerLow = RV.Fundo,
+    surfaceContainer = RV.Cartao,
+    surfaceContainerHigh = RV.Cartao,
+    surfaceContainerHighest = RV.FundoClaro,
+    outline = Color(0x66FFFFFF),
+    outlineVariant = RV.Borda,
+    error = RV.VermelhoClaro,
+    onError = Color(0xFF450A0A),
+    inverseSurface = RV.Branco,
+    inverseOnSurface = RV.VerdeTexto,
+    scrim = Color(0x99000000)
 )
 
-private val LightColorScheme = lightColorScheme(
-    primary = TealPrimary,
-    onPrimary = TealOnPrimary,
-    primaryContainer = Color(0xFFB4F3EB),
-    onPrimaryContainer = Color(0xFF00201C),
-    secondary = Color(0xFF0284C7),
-    background = SlateBackground,
-    surface = SlateSurface,
-    surfaceVariant = SlateSurfaceVariant,
-    onBackground = SlateOnSurface,
-    onSurface = SlateOnSurface,
-    onSurfaceVariant = SlateOnSurfaceVariant,
-    error = RedOffRoute
+private val Formas = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(30.dp)
 )
 
 @Composable
-fun MyApplicationTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = false, // Keep high-contrast custom palette for sunlight legibility
-    content: @Composable () -> Unit,
-) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    }
-
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+fun MyApplicationTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = Esquema, typography = Typography, shapes = Formas, content = content)
 }

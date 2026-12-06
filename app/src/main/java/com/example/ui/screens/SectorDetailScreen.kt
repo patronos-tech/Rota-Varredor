@@ -3,13 +3,13 @@ package com.example.ui.screens
 import android.content.Intent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -18,6 +18,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -31,8 +33,8 @@ import com.example.data.TrechoEntity
 import com.example.service.Geo
 import com.example.service.ladosPendentes
 import com.example.service.pontos
-import com.example.ui.components.FolhaDialog
-import com.example.ui.components.folhasDoSetor
+import com.example.ui.components.*
+import com.example.ui.theme.RV
 import com.example.viewmodel.RotaVarredorViewModel
 
 private val NOMES_DIAS = listOf("Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb")
@@ -55,6 +57,8 @@ fun SectorDetailScreen(
     val posicao by viewModel.posicaoAtual.collectAsState()
     val simulador by viewModel.modoSimulador.collectAsState()
     val auto by viewModel.concluirSozinho.collectAsState()
+    val voz by viewModel.vozLigada.collectAsState()
+    val turno by viewModel.turno.collectAsState()
     val context = LocalContext.current
 
     var folhaAberta by remember { mutableStateOf<Int?>(null) }
@@ -64,127 +68,107 @@ fun SectorDetailScreen(
     var dialogoApagar by remember { mutableStateOf(false) }
     var dialogoEndereco by remember { mutableStateOf(false) }
     var dialogoRestaurar by remember { mutableStateOf(false) }
+    var dialogoTurno by remember { mutableStateOf(false) }
+    var verTodos by remember { mutableStateOf(false) }
 
     val hoje = viewModel.diaDeHoje()
     val s = setor
     val ordem = remember(plano) {
         val m = LinkedHashMap<String, Int>()
-        plano?.passadas?.forEachIndexed { i, p -> if (!m.containsKey(p.trechoId)) m[p.trechoId] = i + 1 }
+        plano?.passadas?.forEach { p -> if (!m.containsKey(p.trechoId)) m[p.trechoId] = m.size + 1 }
         m
     }
-    val trechosOrdenados = remember(trechos, ordem) { trechos.sortedBy { ordem[it.id] ?: 9999 } }
+    val ordenados = remember(trechos, ordem) { trechos.sortedBy { ordem[it.id] ?: 9999 } }
+    val mostrar = if (verTodos) ordenados else ordenados.take(6)
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
+        modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(vertical = 12.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp)
     ) {
-        // Escolha do setor
+        // Escolher o setor
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 setores.forEach { st ->
+                    val sel = st.id == s?.id
                     val ehHoje = diasDoSetor(st).contains(hoje)
-                    FilterChip(
-                        selected = st.id == s?.id,
-                        onClick = { viewModel.selecionarSetor(st.id) },
-                        label = { Text(st.codigo + if (ehHoje) " · HOJE" else "", fontWeight = FontWeight.Bold) }
-                    )
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(if (sel) RV.Laranja else Color.Transparent)
+                            .border(1.5.dp, if (sel) RV.Laranja else Color(0x66FFFFFF), RoundedCornerShape(13.dp))
+                            .clickable { viewModel.selecionarSetor(st.id) }
+                            .padding(horizontal = 13.dp, vertical = 9.dp)
+                    ) {
+                        Text(st.codigo + if (ehHoje) " · HOJE" else "", color = RV.Branco, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+                    }
                 }
-                AssistChip(onClick = { dialogoNovo = true }, label = { Text("+ Novo") })
             }
         }
 
         if (s != null) {
-            // Cabeçalho do setor
+            // Cartão principal do setor
             item {
-                Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primary) {
-                                Text(s.codigo, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-                            }
-                            Spacer(Modifier.weight(1f))
-                            val ehHoje = diasDoSetor(s).contains(hoje)
-                            Text(
-                                if (ehHoje) "Hoje tem varrição" else "Hoje não",
-                                fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                                color = if (ehHoje) Color(0xFFEA580C) else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                val dias = diasDoSetor(s)
+                val totalLados = trechos.sumOf { it.lados.coerceIn(1, 2) }
+                val todos2 = trechos.isNotEmpty() && trechos.all { it.lados >= 2 }
+                val todos1 = trechos.isNotEmpty() && trechos.all { it.lados <= 1 }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .shadow(10.dp, RoundedCornerShape(26.dp))
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF168556), RV.Fundo, Color(0xFF7A3A12))))
+                        .border(1.dp, RV.Borda, RoundedCornerShape(26.dp))
+                        .padding(18.dp)
+                ) {
+                    SeloRV(
+                        listOfNotNull(dias.joinToString(" e ") { DIAS_FOLHA[it] }.ifBlank { null }, turnoTexto(turno)).joinToString(" · ").uppercase(),
+                        Color(0x2EFFFFFF)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(s.codigo, color = RV.Branco, fontWeight = FontWeight.Bold, fontSize = 26.sp, letterSpacing = (-0.4).sp)
+                    if (s.validade.isNotBlank()) Text("Plano ${s.validade}", color = RV.TextoSuave, fontSize = 12.5.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NumeroRV("${trechos.map { it.nomeRua }.distinct().size}", "ruas", modifier = Modifier.weight(1f))
+                        NumeroRV(metrosTexto(trechos.sumOf { Geo.comprimento(it.pontos()) }), "de rua", modifier = Modifier.weight(1f))
+                        NumeroRV("${totalLados - trechos.sumOf { it.ladosPendentes() }}/$totalLados", "lados hoje", modifier = Modifier.weight(1f))
+                    }
+                    if (trechos.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        Text("Varrer em cada rua:", color = RV.TextoSuave, fontSize = 12.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            EscolhaLados("Os 2 lados", todos2, Modifier.weight(1f), execucao == null) { viewModel.definirLadosDoSetor(2) }
+                            EscolhaLados("Só 1 lado", todos1, Modifier.weight(1f), execucao == null) { viewModel.definirLadosDoSetor(1) }
                         }
-                        Text(
-                            listOfNotNull(
-                                s.subprefeitura.ifBlank { null },
-                                diasDoSetor(s).joinToString(" e ") { DIAS_FOLHA[it] }.ifBlank { null },
-                                s.periodo.ifBlank { null }
-                            ).joinToString(" · "),
-                            fontSize = 18.sp, fontWeight = FontWeight.Bold
-                        )
-                        if (s.validade.isNotBlank()) Text("Plano: ${s.validade}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        val totalLados = trechos.sumOf { it.lados.coerceIn(1, 2) }
-                        val feitos = totalLados - trechos.sumOf { it.ladosPendentes() }
-                        Text(
-                            "${trechos.size} trechos · ${metrosTexto(trechos.sumOf { Geo.comprimento(it.pontos()) * it.lados.coerceIn(1, 2) })} de sarjeta · $feitos/$totalLados lados feitos hoje",
-                            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }
 
             // Carrinho
             item {
-                Card(shape = RoundedCornerShape(18.dp)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.ShoppingCart, contentDescription = null, tint = Color(0xFFEA580C))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Carrinho", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        }
-                        Text(s.pontoRetiradaNome, fontSize = 14.sp)
-                        Text(
-                            if (s.carrinhoConfirmado) "✓ Ponto confirmado pelo GPS ou no mapa" else "Ponto aproximado (pelo endereço). Confirme quando estiver no carrinho.",
-                            fontSize = 13.sp,
-                            color = if (s.carrinhoConfirmado) Color(0xFF059669) else Color(0xFFB45309)
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { viewModel.carrinhoAqui() }, enabled = posicao != null && execucao == null, modifier = Modifier.weight(1f)) {
-                                Text(if (posicao != null) "Estou no carrinho" else "Esperando GPS", fontSize = 13.sp)
-                            }
-                            OutlinedButton(onClick = { viewModel.marcarCarrinhoNoMapa(); onNavegarParaExecucao() }, enabled = execucao == null, modifier = Modifier.weight(1f)) {
-                                Text("Marcar no mapa", fontSize = 13.sp)
-                            }
-                        }
-                        TextButton(onClick = { dialogoEndereco = true }) { Text("Buscar pelo endereço") }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Entrego em outro lugar", modifier = Modifier.weight(1f), fontSize = 14.sp)
-                            Switch(
-                                checked = s.devolucaoSeparada,
-                                onCheckedChange = { if (it) { viewModel.marcarCarrinhoNoMapa(devolucao = true); onNavegarParaExecucao() } else viewModel.devolucaoNoMesmoLugar() },
-                                enabled = execucao == null
-                            )
+                CartaoRV {
+                    TituloCartao(
+                        Icons.Filled.ShoppingCart, "Carrinho", s.pontoRetiradaNome,
+                    ) {
+                        if (s.carrinhoConfirmado) SeloRV("OK", Color(0x2E22C55E), RV.VerdeMenta)
+                        else SeloRV("CONFIRMAR", RV.LaranjaFundo, RV.LaranjaClaro)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BotaoLaranja(if (posicao != null) "Estou no carrinho" else "Esperando GPS", altura = 46.dp, modifier = Modifier.weight(1f), enabled = posicao != null && execucao == null) { viewModel.carrinhoAqui() }
+                        BotaoContorno("Marcar no mapa", modifier = Modifier.weight(1f), altura = 46.dp, cor = RV.LaranjaClaro, enabled = execucao == null) {
+                            viewModel.marcarCarrinhoNoMapa(); onNavegarParaExecucao()
                         }
                     }
-                }
-            }
-
-            // Ações
-            item {
-                Column {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { viewModel.iniciarMontagem(); onNavegarParaExecucao() }, enabled = execucao == null, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Montar trechos", fontSize = 13.sp)
+                    Spacer(Modifier.height(4.dp))
+                    LinhaChave("Entrego em outro lugar", "Se o carrinho é devolvido num ponto diferente.", s.devolucaoSeparada) {
+                        if (execucao == null) {
+                            if (it) { viewModel.marcarCarrinhoNoMapa(devolucao = true); onNavegarParaExecucao() } else viewModel.devolucaoNoMesmoLugar()
+                        }
                     }
-                    OutlinedButton(onClick = { viewModel.zerarProgresso() }, enabled = execucao == null, shape = RoundedCornerShape(12.dp)) {
-                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Zerar", fontSize = 13.sp)
-                    }
-                }
-                if (viewModel.temTrechosDaFolha(s.id)) {
-                    TextButton(onClick = { dialogoRestaurar = true }, enabled = execucao == null) {
-                        Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp))
-                        Text("Voltar aos trechos da folha da Prefeitura", fontSize = 13.sp)
-                    }
-                }
                 }
             }
 
@@ -192,96 +176,78 @@ fun SectorDetailScreen(
             val folhas = folhasDoSetor(s.folhas)
             if (folhas.isNotEmpty()) {
                 item {
-                    Column {
-                    Text("Folha da Prefeitura", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        folhas.forEach { f ->
-                            Image(
-                                painter = painterResource(f),
-                                contentDescription = "Folha do setor",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(140.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { folhaAberta = f }
-                            )
-                        }
-                    }
-                    }
-                }
-            }
-
-            // Lista de trechos
-            item {
-                Text(
-                    if (trechos.isEmpty()) "Nenhum trecho ainda" else "Trechos na ordem da rota (${trechos.size})",
-                    fontSize = 16.sp, fontWeight = FontWeight.Bold
-                )
-            }
-            items(trechosOrdenados, key = { it.id }) { t ->
-                TrechoItemCard(t, ordem[t.id]) { trechoEditando = t }
-            }
-
-            // Compartilhar com colegas
-            item {
-                Card(shape = RoundedCornerShape(18.dp)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Passar o setor para os colegas", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        Text("Quem montou os trechos manda pelo WhatsApp. O colega copia a mensagem e toca em Importar.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    CartaoRV {
+                        TituloCartao(Icons.Filled.Description, "Folha da Prefeitura", "Toque para ampliar")
+                        Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    val envio = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_SUBJECT, "Setor ${s.codigo} · Rota Varredor")
-                                        putExtra(Intent.EXTRA_TEXT, viewModel.exportarSetor())
-                                    }
-                                    context.startActivity(Intent.createChooser(envio, "Enviar setor ${s.codigo}"))
-                                },
-                                enabled = trechos.isNotEmpty(),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Enviar")
-                            }
-                            OutlinedButton(onClick = { dialogoImportar = true }, enabled = execucao == null, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Importar")
+                            folhas.forEach { f ->
+                                Image(
+                                    painter = painterResource(f), contentDescription = "Folha do setor", contentScale = ContentScale.Crop,
+                                    modifier = Modifier.weight(1f).height(96.dp).clip(RoundedCornerShape(14.dp)).clickable { folhaAberta = f }
+                                )
                             }
                         }
                     }
                 }
             }
 
-            // Preferências
+            // Ruas, na ordem da rota
             item {
-                Card(shape = RoundedCornerShape(18.dp)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Concluir lado sozinho pelo GPS", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                Text("Quando chegar no fim da rua, marca como feito.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Switch(checked = auto, onCheckedChange = { viewModel.alternarConcluirSozinho(it) })
-                        }
-                        HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Modo teste (simulador)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                Text("Para treinar a rota sem sair de casa. Deixe desligado na rua.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Switch(checked = simulador, onCheckedChange = { viewModel.alternarModoSimulador(it) })
-                        }
-                    }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                    Text(if (trechos.isEmpty()) "Nenhuma rua ainda" else "Ruas na ordem da rota", color = RV.Branco, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    if (trechos.isNotEmpty()) Text("${trechos.size} trechos", color = RV.TextoSuave, fontSize = 12.sp)
+                }
+            }
+            items(mostrar, key = { it.id }) { t -> TrechoItemCard(t, ordem[t.id]) { trechoEditando = t } }
+            if (ordenados.size > 6) {
+                item {
+                    BotaoContorno(if (verTodos) "Mostrar menos" else "Ver todas as ${ordenados.size}", if (verTodos) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, Modifier.fillMaxWidth(), altura = 44.dp) { verTodos = !verTodos }
                 }
             }
 
+            // Ajustes: tudo o que não precisa aparecer sempre
             item {
-                Column {
-                TextButton(onClick = { dialogoApagar = true }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
-                    Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Apagar este setor")
-                }
-                Spacer(Modifier.height(30.dp))
+                BlocoRetratil("Ajustes", "Turno, voz, trechos, colegas e outros setores", Icons.Filled.Settings) {
+                    Row(Modifier.fillMaxWidth().clickable { dialogoTurno = true }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Turno de trabalho", color = RV.Branco, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text("Usado para prever a hora de término", color = RV.TextoSuave, fontSize = 12.sp)
+                        }
+                        SeloRV(turnoTexto(turno))
+                    }
+                    LinhaChave("Instruções por voz", "Fala a próxima rua, o lado e os avisos.", voz) { viewModel.alternarVoz(it) }
+                    LinhaChave("Concluir lado sozinho", "Pelo GPS, ao chegar no fim da rua.", auto) { viewModel.alternarConcluirSozinho(it) }
+                    LinhaChave("Modo teste", "Para treinar sem sair de casa. Deixe desligado na rua.", simulador) { viewModel.alternarModoSimulador(it) }
+
+                    SeparadorAjustes("Trechos")
+                    BotaoContorno("Montar ou editar trechos no mapa", Icons.Filled.Edit, Modifier.fillMaxWidth(), enabled = execucao == null) { viewModel.iniciarMontagem(); onNavegarParaExecucao() }
+                    Spacer(Modifier.height(8.dp))
+                    BotaoContorno("Zerar o progresso de hoje", Icons.Filled.Refresh, Modifier.fillMaxWidth(), enabled = execucao == null) { viewModel.zerarProgresso() }
+                    if (viewModel.temTrechosDaFolha(s.id)) {
+                        Spacer(Modifier.height(8.dp))
+                        BotaoContorno("Voltar aos trechos da folha", Icons.Filled.Restore, Modifier.fillMaxWidth(), enabled = execucao == null) { dialogoRestaurar = true }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    BotaoContorno("Buscar o carrinho pelo endereço", Icons.Filled.Search, Modifier.fillMaxWidth()) { dialogoEndereco = true }
+
+                    SeparadorAjustes("Colegas")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BotaoContorno("Enviar setor", Icons.Filled.Share, Modifier.weight(1f), enabled = trechos.isNotEmpty()) {
+                            val envio = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "Setor ${s.codigo} · Rota Varredor")
+                                putExtra(Intent.EXTRA_TEXT, viewModel.exportarSetor())
+                            }
+                            context.startActivity(Intent.createChooser(envio, "Enviar setor ${s.codigo}"))
+                        }
+                        BotaoContorno("Importar", Icons.Filled.ContentPaste, Modifier.weight(1f), enabled = execucao == null) { dialogoImportar = true }
+                    }
+
+                    SeparadorAjustes("Setores")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BotaoContorno("Novo setor", Icons.Filled.Add, Modifier.weight(1f)) { dialogoNovo = true }
+                        BotaoContorno("Apagar este", Icons.Filled.Delete, Modifier.weight(1f), cor = RV.VermelhoClaro) { dialogoApagar = true }
+                    }
                 }
             }
         }
@@ -295,29 +261,42 @@ fun SectorDetailScreen(
         var confirmarApagar by remember(t.id) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { trechoEditando = null },
-            title = { Text("Trecho") },
+            title = { Text("Trecho", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(value = nome, onValueChange = { nome = it }, label = { Text("Nome da rua") }, singleLine = true)
-                    Text("Sarjetas para varrer", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = lados == 2, onClick = { lados = 2 }, label = { Text("Os 2 lados") })
-                        FilterChip(selected = lados == 1, onClick = { lados = 1 }, label = { Text("Só 1 lado") })
+                        EscolhaLados("Os 2 lados", lados == 2, Modifier.weight(1f)) { lados = 2 }
+                        EscolhaLados("Só 1 lado", lados == 1, Modifier.weight(1f)) { lados = 1 }
                     }
                     Text(
-                        metrosTexto(Geo.comprimento(t.pontos())) + (if (t.elevInicio != null && t.elevFim != null) " · altitude ${t.elevInicio.toInt()} → ${t.elevFim.toInt()} m" else ""),
-                        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        metrosTexto(Geo.comprimento(t.pontos())) + (if (t.elevInicio != null && t.elevFim != null) " · altura ${t.elevInicio.toInt()} → ${t.elevFim.toInt()} m" else ""),
+                        fontSize = 13.sp, color = RV.TextoSuave
                     )
-                    TextButton(
-                        onClick = {
-                            if (confirmarApagar) { viewModel.apagarTrecho(t); trechoEditando = null } else confirmarApagar = true
-                        },
-                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                    ) { Text(if (confirmarApagar) "Toque de novo para apagar" else "Apagar trecho") }
+                    TextButton(onClick = { if (confirmarApagar) { viewModel.apagarTrecho(t); trechoEditando = null } else confirmarApagar = true }) {
+                        Text(if (confirmarApagar) "Toque de novo para apagar" else "Apagar trecho", color = RV.VermelhoClaro)
+                    }
                 }
             },
-            confirmButton = { Button(onClick = { viewModel.editarTrecho(t, nome, lados); trechoEditando = null }) { Text("Salvar") } },
+            confirmButton = { TextButton(onClick = { viewModel.editarTrecho(t, nome, lados); trechoEditando = null }) { Text("Salvar", fontWeight = FontWeight.Bold) } },
             dismissButton = { TextButton(onClick = { trechoEditando = null }) { Text("Cancelar") } }
+        )
+    }
+
+    if (dialogoTurno) {
+        var ini by remember { mutableIntStateOf(turno.first) }
+        var fim by remember { mutableIntStateOf(turno.second) }
+        AlertDialog(
+            onDismissRequest = { dialogoTurno = false },
+            title = { Text("Turno de trabalho", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    AjusteHora("Começa", ini) { ini = (ini + it).coerceIn(0, fim - 30) }
+                    AjusteHora("Termina", fim) { fim = (fim + it).coerceIn(ini + 30, 24 * 60) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { viewModel.definirTurno(ini, fim); dialogoTurno = false }) { Text("Salvar", fontWeight = FontWeight.Bold) } },
+            dismissButton = { TextButton(onClick = { dialogoTurno = false }) { Text("Cancelar") } }
         )
     }
 
@@ -326,18 +305,18 @@ fun SectorDetailScreen(
         var texto by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { dialogoImportar = false },
-            title = { Text("Importar setor de um colega") },
+            title = { Text("Importar setor de um colega", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Copie a mensagem que o colega mandou e cole aqui.", fontSize = 14.sp)
-                    OutlinedButton(onClick = { texto = clip.getText()?.text ?: "" }, modifier = Modifier.fillMaxWidth()) { Text("Colar") }
+                    BotaoContorno("Colar", Icons.Filled.ContentPaste, Modifier.fillMaxWidth(), altura = 44.dp) { texto = clip.getText()?.text ?: "" }
                     OutlinedTextField(value = texto, onValueChange = { texto = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp, max = 200.dp), textStyle = LocalTextStyle.current.copy(fontSize = 11.sp))
                 }
             },
             confirmButton = {
-                Button(onClick = {
+                TextButton(onClick = {
                     if (viewModel.importarSetor(texto)) dialogoImportar = false else viewModel.avisar("Esse texto não é de um setor do Rota Varredor.")
-                }) { Text("Importar") }
+                }) { Text("Importar", fontWeight = FontWeight.Bold) }
             },
             dismissButton = { TextButton(onClick = { dialogoImportar = false }) { Text("Cancelar") } }
         )
@@ -346,30 +325,24 @@ fun SectorDetailScreen(
     if (dialogoNovo) {
         var codigo by remember { mutableStateOf("") }
         var endereco by remember { mutableStateOf("") }
-        var periodo by remember { mutableStateOf("Vespertino") }
         val dias = remember { mutableStateListOf<Int>() }
         AlertDialog(
             onDismissRequest = { dialogoNovo = false },
-            title = { Text("Novo setor") },
+            title = { Text("Novo setor", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = codigo, onValueChange = { codigo = it }, label = { Text("Código (está na folha)") }, singleLine = true)
                     OutlinedTextField(value = endereco, onValueChange = { endereco = it }, label = { Text("Endereço do carrinho") }, singleLine = true)
                     Text("Dias", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         NOMES_DIAS.forEachIndexed { i, d ->
-                            FilterChip(selected = i in dias, onClick = { if (i in dias) dias.remove(i) else dias.add(i) }, label = { Text(d) })
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Matutino", "Vespertino", "Noturno").forEach { p ->
-                            FilterChip(selected = periodo == p, onClick = { periodo = p }, label = { Text(p, fontSize = 12.sp) })
+                            EscolhaLados(d, i in dias, Modifier) { if (i in dias) dias.remove(i) else dias.add(i) }
                         }
                     }
                 }
             },
             confirmButton = {
-                Button(onClick = { viewModel.criarSetor(codigo, endereco, dias.sorted().joinToString(","), periodo); dialogoNovo = false }) { Text("Criar") }
+                TextButton(onClick = { viewModel.criarSetor(codigo, endereco, dias.sorted().joinToString(","), ""); dialogoNovo = false }) { Text("Criar", fontWeight = FontWeight.Bold) }
             },
             dismissButton = { TextButton(onClick = { dialogoNovo = false }) { Text("Cancelar") } }
         )
@@ -379,9 +352,9 @@ fun SectorDetailScreen(
         var endereco by remember { mutableStateOf(s.enderecoCarrinho) }
         AlertDialog(
             onDismissRequest = { dialogoEndereco = false },
-            title = { Text("Endereço do carrinho") },
+            title = { Text("Endereço do carrinho", fontWeight = FontWeight.Bold) },
             text = { OutlinedTextField(value = endereco, onValueChange = { endereco = it }, label = { Text("Rua, número, bairro") }) },
-            confirmButton = { Button(onClick = { viewModel.buscarEnderecoCarrinho(endereco); dialogoEndereco = false }) { Text("Buscar") } },
+            confirmButton = { TextButton(onClick = { viewModel.buscarEnderecoCarrinho(endereco); dialogoEndereco = false }) { Text("Buscar", fontWeight = FontWeight.Bold) } },
             dismissButton = { TextButton(onClick = { dialogoEndereco = false }) { Text("Cancelar") } }
         )
     }
@@ -389,9 +362,9 @@ fun SectorDetailScreen(
     if (dialogoRestaurar && s != null) {
         AlertDialog(
             onDismissRequest = { dialogoRestaurar = false },
-            title = { Text("Voltar aos trechos da folha?") },
-            text = { Text("Os trechos de ${s.codigo} vão ser trocados pelos que vêm no app (as ruas azuis da folha da Prefeitura). Trechos que você montou serão apagados.") },
-            confirmButton = { Button(onClick = { viewModel.restaurarTrechosDaFolha(); dialogoRestaurar = false }) { Text("Trocar") } },
+            title = { Text("Voltar aos trechos da folha?", fontWeight = FontWeight.Bold) },
+            text = { Text("Os trechos de ${s.codigo} voltam a ser os da folha da Prefeitura. O que você mudou à mão será apagado.") },
+            confirmButton = { TextButton(onClick = { viewModel.restaurarTrechosDaFolha(); dialogoRestaurar = false }) { Text("Voltar", fontWeight = FontWeight.Bold) } },
             dismissButton = { TextButton(onClick = { dialogoRestaurar = false }) { Text("Cancelar") } }
         )
     }
@@ -399,11 +372,43 @@ fun SectorDetailScreen(
     if (dialogoApagar && s != null) {
         AlertDialog(
             onDismissRequest = { dialogoApagar = false },
-            title = { Text("Apagar ${s.codigo}?") },
-            text = { Text("Os trechos marcados serão perdidos. Envie para alguém antes se quiser guardar.") },
-            confirmButton = { Button(onClick = { viewModel.apagarSetor(); dialogoApagar = false }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Apagar") } },
+            title = { Text("Apagar ${s.codigo}?", fontWeight = FontWeight.Bold) },
+            text = { Text("Os trechos serão perdidos. Envie para alguém antes se quiser guardar.") },
+            confirmButton = { TextButton(onClick = { viewModel.apagarSetor(); dialogoApagar = false }) { Text("Apagar", color = RV.VermelhoClaro, fontWeight = FontWeight.Bold) } },
             dismissButton = { TextButton(onClick = { dialogoApagar = false }) { Text("Cancelar") } }
         )
+    }
+}
+
+@Composable
+private fun SeparadorAjustes(titulo: String) {
+    Text(titulo.uppercase(), color = RV.LaranjaClaro, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 0.8.sp, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
+}
+
+@Composable
+private fun AjusteHora(rotulo: String, minutos: Int, onMudar: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(rotulo, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        BotaoContorno("−", modifier = Modifier.width(48.dp), altura = 44.dp) { onMudar(-30) }
+        Text("%dh%02d".format(minutos / 60, minutos % 60), fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(horizontal = 14.dp))
+        BotaoContorno("+", modifier = Modifier.width(48.dp), altura = 44.dp) { onMudar(30) }
+    }
+}
+
+/** Botão de escolha (selecionado = laranja). */
+@Composable
+fun EscolhaLados(texto: String, selecionado: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(
+        modifier
+            .height(42.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selecionado) RV.Laranja else Color(0x14FFFFFF))
+            .border(1.5.dp, if (selecionado) RV.Laranja else Color(0x40FFFFFF), RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(texto, color = RV.Branco, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
     }
 }
 
@@ -411,31 +416,21 @@ fun SectorDetailScreen(
 fun TrechoItemCard(trecho: TrechoEntity, ordem: Int?, onClick: () -> Unit) {
     val total = trecho.lados.coerceIn(1, 2)
     val pendentes = trecho.ladosPendentes()
-    val cor = when {
-        pendentes == 0 -> Color(0xFF10B981)
-        pendentes < total -> Color(0xFF0284C7)
-        else -> Color(0xFF64748B)
-    }
-    Card(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(38.dp).background(cor.copy(alpha = 0.15f), CircleShape), contentAlignment = Alignment.Center) {
-                Text(if (pendentes == 0) "✓" else (ordem?.toString() ?: "–"), fontWeight = FontWeight.Black, color = cor, fontSize = 14.sp)
+    val feito = pendentes == 0
+    CartaoRV(padding = 12.dp, onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(36.dp).background(if (feito) RV.VerdeOk else RV.Branco, RoundedCornerShape(11.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(if (feito) "✓" else (ordem?.toString() ?: "–"), fontWeight = FontWeight.Bold, color = if (feito) RV.Branco else RV.Fundo, fontSize = 14.sp)
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(trecho.nomeRua, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                Text(
-                    "${metrosTexto(Geo.comprimento(trecho.pontos()))} · ${if (total == 2) "2 lados" else "1 lado"} · ${total - pendentes}/$total feito",
-                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Text(trecho.nomeRua, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, color = RV.Branco)
+                Text("${metrosTexto(Geo.comprimento(trecho.pontos()))} · ${if (total == 2) "2 lados" else "1 lado"}", fontSize = 12.sp, color = RV.TextoSuave)
             }
-            Icon(Icons.Filled.Edit, contentDescription = "Editar", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            SeloRV("${total - pendentes}/$total", if (feito) Color(0x2E22C55E) else RV.LaranjaFundo, if (feito) RV.VerdeMenta else RV.LaranjaClaro)
         }
     }
 }

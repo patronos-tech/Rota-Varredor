@@ -251,7 +251,49 @@ object RouteEngine {
         return seq.map { Passada(it.info.t.id, it.lado, it.dir) }
     }
 
-    fun resumo(plano: List<Passada>, trechos: List<TrechoEntity>, origem: Local, destino: Local?): PlanoRota {
+    /** Ritmo de referência: varrição ~1,05 km/h de sarjeta (média de SP), andando com o carrinho ~4,2 km/h. */
+    const val KMH_VARRER = 1.05
+    const val KMH_ANDAR = 4.2
+
+    private fun minutosAndando(a: Ponto, ea: Double?, b: Ponto, eb: Double?, kmhAndar: Double): Double {
+        val d = Geo.dist(a, b) * DESVIO
+        if (d < 1) return 0.0
+        val s = if (ea != null && eb != null) (eb - ea) / d else 0.0
+        val tobler = Math.exp(-3.5 * (Math.abs(s + 0.05) - 0.05))   // subida/descida andando
+        return d / (kmhAndar * 1000 / 60 * tobler)
+    }
+
+    /**
+     * Minutos para fazer as passadas: varrendo (mais devagar na subida), andando entre elas e
+     * pausas de 10 min a cada 50 min trabalhados.
+     */
+    fun estimarMinutos(
+        plano: List<Passada>, trechos: List<TrechoEntity>, origem: Local?, destino: Local?,
+        kmhVarrer: Double = KMH_VARRER, kmhAndar: Double = KMH_ANDAR, comPausas: Boolean = true
+    ): Int {
+        val mapa = trechos.associateBy { it.id }
+        val vV = kmhVarrer * 1000 / 60
+        var min = 0.0
+        var pos = origem?.p
+        var ele = origem?.e
+        for (p in plano) {
+            val t = mapa[p.trechoId] ?: continue
+            val pts = orientado(t, p.dir)
+            val e0 = if (p.dir == 0) t.elevInicio else t.elevFim
+            val e1 = if (p.dir == 0) t.elevFim else t.elevInicio
+            if (pos != null) min += minutosAndando(pos, ele, pts.first(), e0, kmhAndar)
+            val L = Geo.comprimento(pts)
+            val s = if (e0 != null && e1 != null && L > 0) (e1 - e0) / L else 0.0
+            val f = if (s > 0) 1 + 7 * s else max(0.93, 1 + s)
+            min += L / vV * f
+            pos = pts.last(); ele = e1
+        }
+        if (destino != null && pos != null) min += minutosAndando(pos, ele, destino.p, destino.e, kmhAndar)
+        if (comPausas) min += Math.floor(min / 50) * 10
+        return min.roundToInt()
+    }
+
+    fun resumo(plano: List<Passada>, trechos: List<TrechoEntity>, origem: Local, destino: Local?, kmhVarrer: Double = KMH_VARRER): PlanoRota {
         val mapa = trechos.associateBy { it.id }
         var varrer = 0.0
         var vazio = 0.0
@@ -264,9 +306,7 @@ object RouteEngine {
             pos = pts.last()
         }
         if (destino != null) vazio += Geo.dist(pos, destino.p) * DESVIO
-        // Varrição manual de sarjeta ~1,1 km/h; andando com o carrinho ~3,5 km/h
-        val min = varrer / 1100.0 * 60.0 + vazio / 3500.0 * 60.0
-        return PlanoRota(plano, varrer, vazio, min.roundToInt())
+        return PlanoRota(plano, varrer, vazio, estimarMinutos(plano, trechos, origem, destino, kmhVarrer))
     }
 
     fun orientado(t: TrechoEntity, dir: Int): List<Ponto> = if (dir == 0) t.pontos() else t.pontos().reversed()
