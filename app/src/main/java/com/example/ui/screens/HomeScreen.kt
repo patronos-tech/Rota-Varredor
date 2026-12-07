@@ -42,6 +42,9 @@ fun HomeScreen(viewModel: RotaVarredorViewModel) {
         else pedirPermissao.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }
 
+    // Varrição em andamento (ou retomada ao abrir o app): mostra o mapa
+    LaunchedEffect(execucao != null) { if (execucao != null) aba = 0 }
+
     val abas = listOf(
         AbaRV("Varrição", Icons.Filled.DirectionsWalk),
         AbaRV("Setor", Icons.Filled.Map),
@@ -60,7 +63,7 @@ fun HomeScreen(viewModel: RotaVarredorViewModel) {
             aba == 2 -> "Histórico" to "Seus dias de varrição"
             else -> "Rota Varredor" to (s?.let { it.codigo + (if (it.subprefeitura.isNotBlank()) " · ${it.subprefeitura}" else "") } ?: "Carregando…")
         }
-        TopoRV(titulo, sub) {
+        if (execucao == null) TopoRV(titulo, sub) {
             when {
                 simulador -> SeloRV("MODO TESTE", RV.Branco, RV.VerdeTexto)
                 execucao != null -> SeloRV("AO VIVO", RV.Laranja, RV.Branco, ponto = when (aviso.status) {
@@ -85,6 +88,7 @@ fun HomeScreen(viewModel: RotaVarredorViewModel) {
                 Modifier
                     .fillMaxWidth()
                     .background(RV.Laranja)
+                    .then(if (execucao != null) Modifier.statusBarsPadding() else Modifier)
                     .clickable { pedirPermissao.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -101,6 +105,7 @@ fun HomeScreen(viewModel: RotaVarredorViewModel) {
                 else -> HistoryAnalyticsScreen(viewModel = viewModel)
             }
         }
-        NavRV(abas, aba) { aba = it }
+        // Durante a varrição o mapa ocupa a tela toda (sem cabeçalho nem abas)
+        if (execucao == null) NavRV(abas, aba) { aba = it }
     }
 }

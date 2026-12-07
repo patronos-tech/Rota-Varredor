@@ -53,7 +53,19 @@ data class DadosMapa(
     val modo: ModoMapa,
     val seguir: Boolean,
     /** Muda de valor quando é para enquadrar o setor inteiro de novo */
-    val enquadrar: Int
+    val enquadrar: Int,
+    /** Para onde a pessoa está virada (bússola), graus */
+    val rumoVoce: Float? = null,
+    /** Mapa gira junto com a pessoa (para onde ela olha fica para cima) */
+    val girar: Boolean = false,
+    /** Próxima rua (aparece tracejada) */
+    val proxima: List<Ponto>? = null,
+    /** Contadores: cada vez que mudam, o mapa aproxima, afasta ou centraliza na pessoa */
+    val zoomMais: Int = 0,
+    val zoomMenos: Int = 0,
+    val centrar: Int = 0,
+    /** Ruas puladas hoje (aparecem cinza, tracejadas) */
+    val foraHoje: Set<String> = emptySet()
 )
 
 private fun gp(p: Ponto) = GeoPoint(p.lat, p.lon)
@@ -62,6 +74,14 @@ private class EstadoMapa {
     var ultimoEnquadramento: String = ""
     var ultimaSeguida: PontoGps? = null
     var ultimaRua: String = ""
+    var chaveDesenho: Int = 0
+    var giro: Float = 0f
+    var zoomMais = 0
+    var zoomMenos = 0
+    var centrar = 0
+    var voce: Marker? = null
+    var circulo: org.osmdroid.views.overlay.Polygon? = null
+    val setas = mutableListOf<Pair<Marker, Float>>()
 }
 
 @SuppressLint("ClickableViewAccessibility")
@@ -131,7 +151,76 @@ fun OsmMapa(
 private fun desenhar(mv: MapView, d: DadosMapa, eventos: MapEventsOverlay, estado: EstadoMapa) {
     val ctx = mv.context
     val dens = ctx.resources.displayMetrics.density
+
+    // Giro do mapa: para onde a pessoa olha fica para cima
+    val giro = if (d.girar && d.rumoVoce != null) -d.rumoVoce else 0f
+    if (Math.abs(giro - estado.giro) >= 2f || (giro == 0f && estado.giro != 0f)) {
+        estado.giro = giro
+        mv.mapOrientation = giro
+        estado.setas.forEach { (m, r) -> m.icon = seta(ctx, r + giro) }
+    }
+
+    val chave = listOf(
+        d.trechos.map { it.id to it.ladosFeitos }, d.trechos.map { it.geometriaJson.length }, d.ordem, d.destaque, d.guia,
+        d.montagem, d.modo, d.carrinho, d.devolucao, d.proxima, d.enquadrar, d.setor?.id, d.foraHoje
+    ).hashCode()
+    if (chave != estado.chaveDesenho || estado.voce == null) {
+        estado.chaveDesenho = chave
+        redesenhar(mv, d, eventos, estado, ctx, dens)
+    }
+    atualizarVoce(mv, d, estado, ctx)
+    comandos(mv, d, estado)
+    mv.invalidate()
+}
+
+/** Você: bolinha azul com o "farol" para onde está virado, e o círculo de precisão do GPS. */
+private fun atualizarVoce(mv: MapView, d: DadosMapa, estado: EstadoMapa, ctx: Context) {
+    val m = estado.voce ?: return
+    val c = estado.circulo ?: return
+    val pos = d.posicao
+    if (pos == null) {
+        m.isEnabled = false
+        c.isEnabled = false
+        return
+    }
+    val gp = GeoPoint(pos.lat, pos.lon)
+    m.position = gp
+    m.isEnabled = true
+    val rumo = d.rumoVoce ?: pos.rumo
+    m.icon = voce(ctx, rumo?.let { it + estado.giro })
+    val prec = pos.precisaoMetros.toDouble().coerceIn(3.0, 200.0)
+    c.points = org.osmdroid.views.overlay.Polygon.pointsAsCircle(gp, prec)
+    c.isEnabled = prec > 6
+}
+
+private fun comandos(mv: MapView, d: DadosMapa, estado: EstadoMapa) {
+    if (d.zoomMais != estado.zoomMais) {
+        estado.zoomMais = d.zoomMais
+        mv.controller.setZoom((mv.zoomLevelDouble + 1).coerceAtMost(mv.maxZoomLevel))
+    }
+    if (d.zoomMenos != estado.zoomMenos) {
+        estado.zoomMenos = d.zoomMenos
+        mv.controller.setZoom((mv.zoomLevelDouble - 1).coerceAtLeast(mv.minZoomLevel))
+    }
+    val pos = d.posicao
+    if (d.centrar != estado.centrar) {
+        estado.centrar = d.centrar
+        if (pos != null) {
+            if (mv.zoomLevelDouble < 18.0) mv.controller.setZoom(18.5)
+            mv.controller.animateTo(GeoPoint(pos.lat, pos.lon))
+        }
+    }
+    // Seguir a pessoa durante a varrição
+    if (d.seguir && pos != null && pos != estado.ultimaSeguida) {
+        estado.ultimaSeguida = pos
+        if (mv.zoomLevelDouble < 17.5) mv.controller.setZoom(18.5)
+        mv.controller.animateTo(GeoPoint(pos.lat, pos.lon))
+    }
+}
+
+private fun redesenhar(mv: MapView, d: DadosMapa, eventos: MapEventsOverlay, estado: EstadoMapa, ctx: Context, dens: Float) {
     mv.overlays.clear()
+    estado.setas.clear()
 
     fun linha(pts: List<Ponto>, cor: Int, largura: Float, tracejada: Boolean = false): Polyline {
         val pl = Polyline(mv)
@@ -159,10 +248,14 @@ private fun desenhar(mv: MapView, d: DadosMapa, eventos: MapEventsOverlay, estad
         val pts = t.pontos()
         val feito = t.ladosPendentes() == 0
         val parcial = !feito && t.ladosFeitos != 0
+        if (t.id in d.foraHoje && !feito) {
+            mv.overlays.add(linha(pts, 0xCCFFFFFF.toInt(), 7f))
+            mv.overlays.add(linha(pts, 0xFF94A3B8.toInt(), 4f, tracejada = true))
+            return@forEach
+        }
         mv.overlays.add(linha(pts, 0xFFFFFFFF.toInt(), 9f))
         val cor = when {
-            feito -> 0xFF16A34A.toInt()
-            emRota -> 0xFF5F8F7A.toInt()
+            feito -> 0xFF22C55E.toInt()
             else -> 0xFF0E5A3C.toInt()
         }
         mv.overlays.add(linha(pts, cor, 5f, parcial))
@@ -179,9 +272,14 @@ private fun desenhar(mv: MapView, d: DadosMapa, eventos: MapEventsOverlay, estad
         val total = Geo.comprimento(pts)
         listOf(0.2, 0.5, 0.8).forEach { f ->
             val p = Geo.pontoNoAvanco(pts, total * f)
-            mv.overlays.add(marcador(p, seta(ctx, Geo.rumoNoAvanco(pts, total * f).toFloat())))
+            val r = Geo.rumoNoAvanco(pts, total * f).toFloat()
+            val m = marcador(p, seta(ctx, r + estado.giro))
+            estado.setas.add(m to r)
+            mv.overlays.add(m)
         }
     }
+    // Próxima rua: tracejada em laranja claro
+    d.proxima?.let { mv.overlays.add(linha(it, 0xCCFDBA74.toInt(), 6f, tracejada = true)) }
     // Caminho até o começo do próximo lado / até o carrinho
     d.guia?.let { mv.overlays.add(linha(it, 0xFF0E5A3C.toInt(), 4f, tracejada = true)) }
 
@@ -199,8 +297,24 @@ private fun desenhar(mv: MapView, d: DadosMapa, eventos: MapEventsOverlay, estad
         mv.overlays.add(marcador(d.devolucao, icone(ctx, "E", 0xFF0E5A3C.toInt(), 17)))
     }
 
-    // Você
-    d.posicao?.let { mv.overlays.add(marcador(Ponto(it.lat, it.lon), voce(ctx))) }
+    // Você (posição e ícone são atualizados sem redesenhar o resto)
+    val circulo = org.osmdroid.views.overlay.Polygon(mv).apply {
+        fillPaint.color = 0x262563EB
+        outlinePaint.color = 0x662563EB
+        outlinePaint.strokeWidth = 1.5f * dens
+        setOnClickListener { _, _, _ -> false }
+    }
+    estado.circulo = circulo
+    mv.overlays.add(circulo)
+    val eu = Marker(mv).apply {
+        position = GeoPoint(0.0, 0.0)
+        icon = voce(ctx, null)
+        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+        setOnMarkerClickListener { _, _ -> false }
+        isEnabled = false
+    }
+    estado.voce = eu
+    mv.overlays.add(eu)
 
     // Toques no mapa ficam por cima de tudo
     mv.overlays.add(eventos)
@@ -235,15 +349,6 @@ private fun desenhar(mv: MapView, d: DadosMapa, eventos: MapEventsOverlay, estad
     }
     estado.ultimaRua = chaveRua
 
-    // Seguir a pessoa durante a varrição
-    val pos = d.posicao
-    if (d.seguir && pos != null && pos != estado.ultimaSeguida) {
-        estado.ultimaSeguida = pos
-        if (mv.zoomLevelDouble < 17.0) mv.controller.setZoom(18.0)
-        mv.controller.animateTo(GeoPoint(pos.lat, pos.lon))
-    }
-
-    mv.invalidate()
 }
 
 /* ---------- Ícones desenhados no próprio app ---------- */
@@ -273,7 +378,8 @@ private fun icone(ctx: Context, texto: String, cor: Int, raioDp: Int): BitmapDra
         BitmapDrawable(ctx.resources, bmp)
     }
 
-private fun seta(ctx: Context, graus: Float): BitmapDrawable {
+private fun seta(ctx: Context, grausBrutos: Float): BitmapDrawable {
+    val graus = ((grausBrutos % 360f) + 360f) % 360f
     val chave = "seta|${(graus / 5).toInt()}"
     return cacheIcones.getOrPut(chave) {
         val dens = ctx.resources.displayMetrics.density
@@ -300,17 +406,36 @@ private fun seta(ctx: Context, graus: Float): BitmapDrawable {
     }
 }
 
-private fun voce(ctx: Context): BitmapDrawable = cacheIcones.getOrPut("voce") {
-    val dens = ctx.resources.displayMetrics.density
-    val tam = (30 * dens).toInt()
-    val bmp = Bitmap.createBitmap(tam, tam, Bitmap.Config.ARGB_8888)
-    val c = Canvas(bmp)
-    val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    p.color = 0x552563EB
-    c.drawCircle(tam / 2f, tam / 2f, tam / 2f, p)
-    p.color = 0xFFFFFFFF.toInt()
-    c.drawCircle(tam / 2f, tam / 2f, 9 * dens, p)
-    p.color = 0xFF2563EB.toInt()
-    c.drawCircle(tam / 2f, tam / 2f, 6.5f * dens, p)
-    BitmapDrawable(ctx.resources, bmp)
+private fun voce(ctx: Context, rumoTela: Float?): BitmapDrawable {
+    val bucket = rumoTela?.let { (((it % 360f) + 360f) % 360f / 5).toInt() }
+    return cacheIcones.getOrPut("voce|$bucket") {
+        val dens = ctx.resources.displayMetrics.density
+        val tam = (64 * dens).toInt()
+        val meio = tam / 2f
+        val bmp = Bitmap.createBitmap(tam, tam, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        if (bucket != null) {
+            // Farol: para onde a pessoa está virada
+            c.save()
+            c.rotate(bucket * 5f, meio, meio)
+            val farol = Path().apply {
+                moveTo(meio, meio)
+                lineTo(meio - 15 * dens, 3 * dens)
+                quadTo(meio, -3 * dens, meio + 15 * dens, 3 * dens)
+                close()
+            }
+            p.shader = android.graphics.RadialGradient(meio, meio, meio, 0xAA2563EB.toInt(), 0x102563EB, android.graphics.Shader.TileMode.CLAMP)
+            c.drawPath(farol, p)
+            p.shader = null
+            c.restore()
+        }
+        p.color = 0x55000000
+        c.drawCircle(meio, meio + 1.5f * dens, 12 * dens, p)
+        p.color = 0xFFFFFFFF.toInt()
+        c.drawCircle(meio, meio, 12 * dens, p)
+        p.color = 0xFF2563EB.toInt()
+        c.drawCircle(meio, meio, 8.5f * dens, p)
+        BitmapDrawable(ctx.resources, bmp)
+    }
 }

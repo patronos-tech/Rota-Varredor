@@ -81,6 +81,21 @@ class RotaVarredorRepository(private val db: AppDatabase) {
 
     suspend fun apagarTrecho(id: String) = withContext(Dispatchers.IO) { db.trechoDao().deleteTrecho(id) }
 
+    /** Marca a rua como feita (todos os lados) ou como não feita, sem registrar tempo. */
+    suspend fun marcarFeito(trechoId: String, feito: Boolean) = withContext(Dispatchers.IO) {
+        val t = db.trechoDao().getTrechoById(trechoId) ?: return@withContext
+        val total = t.lados.coerceIn(1, 2)
+        db.trechoDao().updateTrecho(
+            t.copy(ladosFeitos = if (feito) (1 shl total) - 1 else 0, status = if (feito) StatusTrecho.CONCLUIDO else StatusTrecho.PENDENTE)
+        )
+    }
+
+    /** Troca um trecho por dois pedaços (cortar a rua num ponto). */
+    suspend fun dividirTrecho(original: String, pedacos: List<TrechoEntity>) = withContext(Dispatchers.IO) {
+        db.trechoDao().deleteTrecho(original)
+        db.trechoDao().insertTrechos(pedacos)
+    }
+
     suspend fun trocarTrechosDoSetor(setorId: String, trechos: List<TrechoEntity>) = withContext(Dispatchers.IO) {
         db.trechoDao().deleteTrechosDoSetor(setorId)
         db.trechoDao().insertTrechos(trechos)
@@ -98,8 +113,9 @@ class RotaVarredorRepository(private val db: AppDatabase) {
         gps: PontoGps?
     ) = withContext(Dispatchers.IO) {
         val t = db.trechoDao().getTrechoById(trechoId) ?: return@withContext
-        val feitos = t.ladosFeitos or (1 shl lado)
         val total = t.lados.coerceIn(1, 2)
+        // lado < 0 = a rua inteira (os dois lados juntos)
+        val feitos = if (lado < 0) (1 shl total) - 1 else t.ladosFeitos or (1 shl lado)
         val completo = (0 until total).all { (feitos shr it) and 1 == 1 }
         db.trechoDao().updateTrecho(
             t.copy(ladosFeitos = feitos, status = if (completo) StatusTrecho.CONCLUIDO else StatusTrecho.EM_EXECUCAO)

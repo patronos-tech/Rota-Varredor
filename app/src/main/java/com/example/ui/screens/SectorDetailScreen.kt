@@ -59,6 +59,7 @@ fun SectorDetailScreen(
     val auto by viewModel.concluirSozinho.collectAsState()
     val voz by viewModel.vozLigada.collectAsState()
     val turno by viewModel.turno.collectAsState()
+    val porRua by viewModel.porRua.collectAsState()
     val context = LocalContext.current
 
     var folhaAberta by remember { mutableStateOf<Int?>(null) }
@@ -215,7 +216,8 @@ fun SectorDetailScreen(
                         }
                         SeloRV(turnoTexto(turno))
                     }
-                    LinhaChave("Instruções por voz", "Fala a próxima rua, o lado e os avisos.", voz) { viewModel.alternarVoz(it) }
+                    LinhaChave("Equipe varre os 2 lados juntos", "Terminou a rua, vem a próxima. Desligue se varre um lado de cada vez.", porRua) { viewModel.alternarPorRua(it) }
+                    LinhaChave("Instruções por voz", "Fala a próxima rua e os avisos.", voz) { viewModel.alternarVoz(it) }
                     LinhaChave("Concluir lado sozinho", "Pelo GPS, ao chegar no fim da rua.", auto) { viewModel.alternarConcluirSozinho(it) }
                     LinhaChave("Modo teste", "Para treinar sem sair de casa. Deixe desligado na rua.", simulador) { viewModel.alternarModoSimulador(it) }
 

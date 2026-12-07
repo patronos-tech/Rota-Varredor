@@ -44,7 +44,10 @@ data class PontoGps(
     val lat: Double,
     val lon: Double,
     val timestamp: Long = System.currentTimeMillis(),
-    val precisaoMetros: Float = 5.0f
+    val precisaoMetros: Float = 5.0f,
+    /** Rumo do movimento (graus, 0 = norte), quando a pessoa está andando */
+    val rumo: Float? = null,
+    val velocidade: Float? = null
 )
 
 data class ResumoSetor(
@@ -100,7 +103,9 @@ data class ExecucaoRota(
     val metros: Double = 0.0,
     val progresso: Double = 0.0,
     val fora: Boolean = false,
-    val pulados: List<String> = emptyList()
+    val pulados: List<String> = emptyList(),
+    /** Equipe varre os dois lados juntos: cada passada é a rua inteira */
+    val porRua: Boolean = false
 )
 
 enum class ModoMapa { VER, MONTAR, CARRINHO, DEVOLUCAO }

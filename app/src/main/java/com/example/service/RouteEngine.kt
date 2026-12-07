@@ -107,6 +107,23 @@ object Geo {
         return rumo(pts[pts.size - 2], pts.last())
     }
 
+    /** Divide a linha em dois pedaços a X metros do começo. */
+    fun cortar(pts: List<Ponto>, metros: Double): Pair<List<Ponto>, List<Ponto>> {
+        val antes = mutableListOf(pts.first())
+        var a = 0.0
+        var i = 1
+        while (i < pts.size) {
+            val d = dist(pts[i - 1], pts[i])
+            if (a + d >= metros) break
+            antes.add(pts[i]); a += d; i++
+        }
+        val q = pontoNoAvanco(pts, metros)
+        if (antes.last() != q) antes.add(q)
+        val depois = mutableListOf(q)
+        for (k in i until pts.size) if (pts[k] != depois.last()) depois.add(pts[k])
+        return antes to depois
+    }
+
     fun pontosDeJson(json: String): List<Ponto> = try {
         val arr = JSONArray(json)
         (0 until arr.length()).map { i ->
@@ -248,7 +265,68 @@ object RouteEngine {
                 tentar(w)
             }
         }
+        // 3) Começa sempre pelas ruas mais perto do carrinho (ou de onde a pessoa está):
+        //    se a volta ao contrário começa mais perto e custa quase o mesmo, usa ela.
+        if (seq.size > 1) {
+            val inv = seq.reversed().map { it.copy(dir = 1 - it.dir) }.toMutableList()
+            val d0 = Geo.dist(origem.p, ini(seq.first().info, seq.first().dir))
+            val d1 = Geo.dist(origem.p, ini(inv.first().info, inv.first().dir))
+            if (d1 + 20 < d0 && custoTotal(inv, origem, destino) < atual * 1.08) seq = inv
+        }
         return seq.map { Passada(it.info.t.id, it.lado, it.dir) }
+    }
+
+    /** Modo equipe: cada rua é uma passada só (os dois lados são varridos juntos). */
+    fun porRua(trechos: List<TrechoEntity>): List<TrechoEntity> =
+        trechos.filter { it.ladosPendentes() > 0 }.map { it.copy(lados = 1, ladosFeitos = 0) }
+
+    /** Escolhe o sentido de cada passada de uma ordem fixa, com o menor esforço total. */
+    private fun melhoresSentidos(itens: List<It>, origem: Local, destino: Local?): List<It> {
+        if (itens.isEmpty()) return itens
+        val n = itens.size
+        val custo = Array(n) { DoubleArray(2) }
+        val de = Array(n) { IntArray(2) }
+        for (d in 0..1) {
+            val i0 = itens[0].info
+            custo[0][d] = custoAndar(origem.p, origem.e, ini(i0, d), eIni(i0, d)) + custoVarrer(i0, d)
+        }
+        for (k in 1 until n) for (d in 0..1) {
+            val ant = itens[k - 1].info
+            val cur = itens[k].info
+            var melhor = Double.MAX_VALUE
+            var arg = 0
+            for (pd in 0..1) {
+                val c = custo[k - 1][pd] + custoAndar(fim(ant, pd), eFim(ant, pd), ini(cur, d), eIni(cur, d))
+                if (c < melhor) { melhor = c; arg = pd }
+            }
+            custo[k][d] = melhor + custoVarrer(cur, d)
+            de[k][d] = arg
+        }
+        val ult = itens[n - 1].info
+        fun final(d: Int): Double = custo[n - 1][d] + (destino?.let { custoAndar(fim(ult, d), eFim(ult, d), it.p, it.e) } ?: 0.0)
+        var d = if (final(0) <= final(1)) 0 else 1
+        val dirs = IntArray(n)
+        for (k in n - 1 downTo 0) { dirs[k] = d; d = de[k][d] }
+        return itens.mapIndexed { k, x -> x.copy(dir = dirs[k]) }
+    }
+
+    /**
+     * Segue a ordem de ruas que a equipe escolheu. O app só decide por qual ponta entrar em cada rua;
+     * as ruas que ficaram fora da lista entram no fim, na melhor ordem.
+     */
+    fun seguirOrdem(trechos: List<TrechoEntity>, ordem: List<String>, origem: Local, destino: Local?): List<Passada> {
+        val mapa = trechos.associateBy { it.id }
+        val itens = mutableListOf<It>()
+        ordem.distinct().forEach { id ->
+            val t = mapa[id] ?: return@forEach
+            val info = Info(t, t.pontos())
+            for (lado in 0 until t.lados.coerceIn(1, 2)) if (!t.ladoFeito(lado)) itens.add(It(info, lado, 0))
+        }
+        val resto = trechos.filter { it.id !in ordem && it.ladosPendentes() > 0 }
+        val escolhidos = melhoresSentidos(itens, origem, if (resto.isEmpty()) destino else null)
+        val ultimo = escolhidos.lastOrNull()
+        val depois = if (ultimo != null) Local(fim(ultimo.info, ultimo.dir), eFim(ultimo.info, ultimo.dir)) else origem
+        return escolhidos.map { Passada(it.info.t.id, it.lado, it.dir) } + otimizar(resto, depois, destino)
     }
 
     /** Ritmo de referência: varrição ~1,05 km/h de sarjeta (média de SP), andando com o carrinho ~4,2 km/h. */

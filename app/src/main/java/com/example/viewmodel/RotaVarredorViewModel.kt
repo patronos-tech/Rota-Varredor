@@ -17,6 +17,7 @@ import com.example.service.GpsTrackerManager
 import com.example.service.OsmService
 import com.example.service.RouteEngine
 import com.example.service.Voz
+import com.example.service.ladoFeito
 import com.example.service.ladosPendentes
 import com.example.service.pontos
 import kotlinx.coroutines.Dispatchers
@@ -113,16 +114,80 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         if (v.size < 5) RouteEngine.KMH_VARRER else v[v.size / 2].coerceIn(0.5, 2.5)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, RouteEngine.KMH_VARRER)
 
+    /** A equipe varre os dois lados juntos: o app trabalha por rua inteira (padrão). */
+    private val _porRua = MutableStateFlow(prefs.getBoolean("por_rua", true))
+    val porRua: StateFlow<Boolean> = _porRua.asStateFlow()
+
+    /** Ordem de ruas escolhida pela equipe, por setor (lista de ids de trecho). Vazia = ordem automática. */
+    private val _ordens = MutableStateFlow(carregarOrdens())
+    val ordemManual: StateFlow<List<String>> = combine(setorAtivo, _ordens) { s, o -> o[s?.id] ?: emptyList() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Outra rua do setor onde a pessoa parece estar (para oferecer a troca). */
+    private val _ruaDetectada = MutableStateFlow<TrechoEntity?>(null)
+    val ruaDetectada: StateFlow<TrechoEntity?> = _ruaDetectada.asStateFlow()
+    private var deteccaoId: String? = null
+    private var deteccaoVezes = 0
+    private var deteccaoRecusada: String? = null
+
+    /** Ruas que a equipe tirou da rota de hoje ("não vou fazer hoje"). Zera no dia seguinte. */
+    private val _foraHoje = MutableStateFlow(
+        if (prefs.getString("fora_dia", "") == hoje()) prefs.getStringSet("fora_ids", emptySet())!!.toSet() else emptySet()
+    )
+    val foraHoje: StateFlow<Set<String>> = _foraHoje.asStateFlow()
+
+    /** Rua tocada no mapa, para abrir o menu de opções (rua + ponto do toque). */
+    private val _ruaTocada = MutableStateFlow<Pair<TrechoEntity, Ponto>?>(null)
+    val ruaTocada: StateFlow<Pair<TrechoEntity, Ponto>?> = _ruaTocada.asStateFlow()
+
+    private data class Opcoes(val rua: Boolean, val ordem: List<String>, val fora: Set<String>)
+    private data class Entrada(val s: SetorEntity?, val t: List<TrechoEntity>, val r: Double, val op: Opcoes)
+
+    private val opcoesPlano = combine(_porRua, ordemManual, _foraHoje) { rua, o, f -> Opcoes(rua, o, f) }
+
     /** Prévia da rota (ordem das ruas) para o setor escolhido. */
-    val plano: StateFlow<PlanoRota?> = combine(setorAtivo, trechos, ritmoVarrer) { s, t, r -> Triple(s, t, r) }
-        .mapLatest { (s, t, r) ->
-            if (s == null || t.isEmpty()) null else withContext(Dispatchers.Default) {
+    val plano: StateFlow<PlanoRota?> = combine(setorAtivo, trechos, ritmoVarrer, opcoesPlano) { s, t, r, op -> Entrada(s, t, r, op) }
+        .mapLatest { e ->
+            val s = e.s
+            val lista = e.t.filter { it.id !in e.op.fora }
+            if (s == null || lista.isEmpty()) null else withContext(Dispatchers.Default) {
                 val o = origem(s)
                 val d = destino(s)
-                val seq = RouteEngine.otimizar(t, o, d)
-                RouteEngine.resumo(seq, t, o, d, r)
+                val base = if (e.op.rua) RouteEngine.porRua(lista) else lista
+                val seq = planejar(base, o, d, e.op.ordem)
+                RouteEngine.resumo(seq, base, o, d, e.r)
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private fun planejar(base: List<TrechoEntity>, o: RouteEngine.Local, d: RouteEngine.Local?, ordem: List<String>): List<Passada> =
+        if (ordem.isNotEmpty()) RouteEngine.seguirOrdem(base, ordem, o, d) else RouteEngine.otimizar(base, o, d)
+
+    private fun carregarOrdens(): Map<String, List<String>> = try {
+        val o = JSONObject(prefs.getString("ordens", "{}") ?: "{}")
+        o.keys().asSequence().associateWith { k -> o.getJSONArray(k).let { a -> (0 until a.length()).map { a.getString(it) } } }
+    } catch (e: Exception) {
+        emptyMap()
+    }
+
+    private fun salvarOrdens(m: Map<String, List<String>>) {
+        _ordens.value = m
+        val o = JSONObject()
+        m.forEach { (k, v) -> o.put(k, JSONArray(v)) }
+        prefs.edit().putString("ordens", o.toString()).apply()
+    }
+
+    /** A equipe escolheu a ordem das ruas. */
+    fun definirOrdem(ids: List<String>) {
+        val s = setorAtivo.value ?: return
+        salvarOrdens(_ordens.value + (s.id to ids.distinct()))
+        avisar(if (ids.isEmpty()) "Ordem automática." else "Ordem salva: ${ids.distinct().size} ruas.")
+    }
+
+    fun alternarPorRua(v: Boolean) {
+        if (_execucao.value != null) return avisar("Encerre a varrição antes.")
+        _porRua.value = v
+        prefs.edit().putBoolean("por_rua", v).apply()
+    }
 
     val resumoSetor: StateFlow<ResumoSetor> = combine(trechos, execucoes, ocorrencias, pausas) { lt, le, lo, lp ->
         val totalLados = lt.sumOf { it.lados.coerceIn(1, 2) }
@@ -292,7 +357,108 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
     }
 
     private fun descreverPassada(p: Passada, t: TrechoEntity): String =
-        if (t.lados.coerceIn(1, 2) == 1) "${t.nomeRua}." else "${t.nomeRua}, sarjeta à sua ${RouteEngine.ladoDaMao(p.lado, p.dir)}."
+        if (_execucao.value?.porRua != false || t.lados.coerceIn(1, 2) == 1) "${t.nomeRua}."
+        else "${t.nomeRua}, sarjeta à sua ${RouteEngine.ladoDaMao(p.lado, p.dir)}."
+
+    /* ---------- Trocar de rua no meio do caminho ---------- */
+    private fun limparDeteccao() {
+        _ruaDetectada.value = null
+        deteccaoId = null
+        deteccaoVezes = 0
+    }
+
+    /** Se a pessoa está andando em cima de outra rua que falta, oferece trocar (depois de 3 leituras seguidas). */
+    private fun detectarOutraRua(ex: ExecucaoRota, p: Ponto, precisao: Float, distAtual: Double) {
+        if (precisao > 20f || distAtual < 25) {
+            if (distAtual < 15) limparDeteccao()
+            return
+        }
+        val pendentes = ex.plano.drop(ex.indice + 1).map { it.trechoId }.toSet()
+        val candidato = trechos.value
+            .filter { it.id in pendentes }
+            .map { it to Geo.projetar(p, it.pontos()) }
+            .filter { (_, pr) -> pr.distancia < 12 }
+            .minByOrNull { (_, pr) -> pr.distancia }?.first
+        if (candidato == null || candidato.id == deteccaoRecusada) {
+            deteccaoId = null; deteccaoVezes = 0
+            return
+        }
+        if (candidato.id == deteccaoId) deteccaoVezes++ else { deteccaoId = candidato.id; deteccaoVezes = 1 }
+        if (deteccaoVezes >= 3 && _ruaDetectada.value?.id != candidato.id) {
+            _ruaDetectada.value = candidato
+            vibrar(60, 60, 60)
+            falar("Parece que vocês estão na ${candidato.nomeRua}. Quer trocar?")
+        }
+    }
+
+    fun recusarDeteccao() {
+        deteccaoRecusada = _ruaDetectada.value?.id
+        limparDeteccao()
+    }
+
+    /** Ruas que ainda faltam na varrição, da mais perto para a mais longe. */
+    fun ruasQueFaltam(): List<Pair<TrechoEntity, Double>> {
+        val ex = _execucao.value ?: return emptyList()
+        val p = posicaoAtual.value?.let { ponto(it) }
+        val ids = ex.plano.drop(ex.indice).map { it.trechoId }.distinct()
+        val mapa = trechos.value.associateBy { it.id }
+        return ids.mapNotNull { mapa[it] }
+            .map { t -> t to (if (p != null) Geo.projetar(p, t.pontos()).distancia else 0.0) }
+            .sortedBy { it.second }
+    }
+
+    /** A equipe quer fazer agora outra rua: ela vira a atual e o resto é refeito a partir do fim dela. */
+    fun trocarPara(trechoId: String) {
+        val ex = _execucao.value ?: return
+        val s = setorAtivo.value ?: return
+        val t = trechos.value.find { it.id == trechoId } ?: return
+        val pos = posicaoAtual.value?.let { ponto(it) }
+        val pts = t.pontos()
+        // Entra pela ponta mais perto de onde a pessoa está
+        val dir = if (pos != null && Geo.dist(pos, pts.last()) < Geo.dist(pos, pts.first())) 1 else 0
+        val restoAntigo = ex.plano.drop(ex.indice)
+        val daRua = restoAntigo.filter { it.trechoId == trechoId }
+        val lados = if (ex.porRua) listOf(0) else (0 until t.lados.coerceIn(1, 2)).filter { !t.ladoFeito(it) }.ifEmpty { listOf(0) }
+        val escolhida = (daRua.ifEmpty { lados.map { Passada(trechoId, it, 0) } })
+            .mapIndexed { i, p -> p.copy(dir = if (i % 2 == 0) dir else 1 - dir) }
+        val outras = restoAntigo.filter { it.trechoId != trechoId }
+        viewModelScope.launch {
+            val ultima = escolhida.last()
+            val fimRua = RouteEngine.orientado(t, ultima.dir).last()
+            val base = trechos.value.filter { tr -> outras.any { it.trechoId == tr.id } }.let { if (ex.porRua) RouteEngine.porRua(it) else it }
+            val ordem = ordemManual.value.filter { id -> outras.any { it.trechoId == id } }
+            val seq = withContext(Dispatchers.Default) { planejar(base, RouteEngine.Local(fimRua, null), destino(s), ordem) }
+            // Mantém só passadas que ainda faltavam (no modo lado a lado, os lados certos)
+            val pendentes = outras.map { it.trechoId to it.lado }.toSet()
+            val novoResto = if (ex.porRua) seq else seq.filter { (it.trechoId to it.lado) in pendentes }
+            val novo = ex.plano.take(ex.indice) + escolhida + novoResto
+            val perto = pos != null && Geo.dist(pos, RouteEngine.orientado(t, escolhida.first().dir).first()) < 25
+            _execucao.value = ex.copy(
+                plano = novo,
+                fase = if (perto) FaseExecucao.VARRENDO else FaseExecucao.INDO,
+                inicioPassada = System.currentTimeMillis(), progresso = 0.0, fora = false
+            )
+            limparDeteccao()
+            deteccaoRecusada = null
+            salvarExecucao()
+            vibrar(80)
+            falar("Certo. Agora: ${t.nomeRua}.")
+            posicaoAtual.value?.let { acompanhar(it) }
+        }
+    }
+
+    /** "Você está na Rua X, perto da Rua Y": rua do setor mais perto da pessoa. */
+    fun ondeEstou(pos: PontoGps): Pair<String, String?>? {
+        val p = ponto(pos)
+        val lista = trechos.value.map { it to Geo.projetar(p, it.pontos()) }.sortedBy { it.second.distancia }
+        val (t, pr) = lista.firstOrNull() ?: return null
+        val limite = maxOf(20.0, minOf(pos.precisaoMetros.toDouble(), 35.0))
+        if (pr.distancia > limite) {
+            return "Fora das ruas do setor" to "A ${pr.distancia.toInt()} m da ${t.nomeRua}"
+        }
+        val perto = lista.drop(1).firstOrNull { it.first.nomeRua != t.nomeRua && it.second.distancia < 60 }
+        return t.nomeRua to perto?.let { "Perto da ${it.first.nomeRua}" }
+    }
 
     override fun onCleared() {
         voz.encerrar()
@@ -520,7 +686,130 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
             ModoMapa.CARRINHO -> setorAtivo.value?.let { salvarPontoCarrinho(it, p, false) }
             ModoMapa.DEVOLUCAO -> setorAtivo.value?.let { salvarPontoCarrinho(it, p, true) }
             ModoMapa.MONTAR -> toqueMontagem(p)
-            ModoMapa.VER -> {}
+            ModoMapa.VER -> {
+                val perto = trechos.value.map { it to Geo.projetar(p, it.pontos()) }.minByOrNull { it.second.distancia }
+                if (perto != null && perto.second.distancia < 35) _ruaTocada.value = perto.first to perto.second.ponto
+            }
+        }
+    }
+
+    /* ---------- Opções de uma rua tocada no mapa ---------- */
+    fun fecharRuaTocada() { _ruaTocada.value = null }
+
+    private suspend fun novoDiaSeNecessario(s: SetorEntity) {
+        if (prefs.getString("dia_${s.id}", "") != hoje()) {
+            repository.zerarProgresso(s.id)
+            prefs.edit().putString("dia_${s.id}", hoje()).apply()
+        }
+    }
+
+    private fun salvarForaHoje(ids: Set<String>) {
+        _foraHoje.value = ids
+        prefs.edit().putString("fora_dia", hoje()).putStringSet("fora_ids", ids).apply()
+    }
+
+    /** "Fazer esta agora": na varrição troca a rua atual; antes de começar, põe ela em primeiro na ordem. */
+    fun fazerAgora(t: TrechoEntity) {
+        _ruaTocada.value = null
+        if (t.id in _foraHoje.value) salvarForaHoje(_foraHoje.value - t.id)
+        if (_execucao.value != null) {
+            trocarPara(t.id)
+        } else {
+            val atual = ordemManual.value.ifEmpty { plano.value?.passadas?.map { it.trechoId }?.distinct() ?: emptyList() }
+            definirOrdem(listOf(t.id) + atual.filter { it != t.id })
+        }
+    }
+
+    /** "Já está feita": marca a rua como varrida hoje e tira da rota. */
+    fun marcarFeita(t: TrechoEntity, feita: Boolean = true) {
+        _ruaTocada.value = null
+        val s = setorAtivo.value ?: return
+        viewModelScope.launch {
+            novoDiaSeNecessario(s)
+            repository.marcarFeito(t.id, feita)
+            if (_execucao.value != null) replanejarResto(t.id, if (feita) "${t.nomeRua}: marcada como feita." else null)
+            else avisar(if (feita) "${t.nomeRua}: marcada como feita." else "${t.nomeRua}: volta a faltar.")
+        }
+    }
+
+    /** "Não vou fazer hoje" (ou desfazer). */
+    fun foraDeHoje(t: TrechoEntity, fora: Boolean = true) {
+        _ruaTocada.value = null
+        salvarForaHoje(if (fora) _foraHoje.value + t.id else _foraHoje.value - t.id)
+        if (_execucao.value != null) {
+            if (fora) replanejarResto(t.id, "${t.nomeRua}: fora da rota de hoje.")
+            else replanejarResto(null, "${t.nomeRua}: volta para a rota.")
+        } else avisar(if (fora) "${t.nomeRua}: fora da rota de hoje." else "${t.nomeRua}: volta para a rota.")
+    }
+
+    /** "Cortar a rua aqui": divide o trecho em dois pedaços no ponto tocado. */
+    fun cortarRua(t: TrechoEntity, p: Ponto) {
+        _ruaTocada.value = null
+        val pts = t.pontos()
+        val pr = Geo.projetar(p, pts)
+        if (pr.avanco < 12 || pr.total - pr.avanco < 12) return avisar("Toque um pouco mais longe da ponta da rua para cortar.")
+        val (a, b) = Geo.cortar(pts, pr.avanco)
+        val frac = pr.avanco / pr.total
+        val eMeio = if (t.elevInicio != null && t.elevFim != null) t.elevInicio + (t.elevFim - t.elevInicio) * frac else null
+        val base = novoTrecho(t.setorId, t.nomeRua, a, t.lados, t.ordemPlanejada)
+        val p1 = base.copy(ladosFeitos = t.ladosFeitos, elevInicio = t.elevInicio, elevFim = eMeio)
+        val p2 = novoTrecho(t.setorId, t.nomeRua, b, t.lados, t.ordemPlanejada).copy(ladosFeitos = t.ladosFeitos, elevInicio = eMeio, elevFim = t.elevFim)
+        prefs.edit().putBoolean("editou_${t.setorId}", true).apply()
+        // A ordem escolhida pela equipe passa a ter os dois pedaços no lugar da rua
+        val s = setorAtivo.value
+        if (s != null && t.id in ordemManual.value) {
+            salvarOrdens(_ordens.value + (s.id to ordemManual.value.flatMap { if (it == t.id) listOf(p1.id, p2.id) else listOf(it) }))
+        }
+        if (t.id in _foraHoje.value) salvarForaHoje(_foraHoje.value - t.id + p1.id + p2.id)
+        viewModelScope.launch {
+            repository.dividirTrecho(t.id, listOf(p1, p2))
+            if (_execucao.value != null) replanejarResto(t.id, "${t.nomeRua} cortada em 2 pedaços. Toque no pedaço que não vai fazer.", novos = true)
+            else avisar("${t.nomeRua} cortada em 2 pedaços. Toque no pedaço que não vai fazer.")
+        }
+    }
+
+    /**
+     * Refaz o que falta da varrição depois de mudar uma rua (feita, fora de hoje ou cortada).
+     * A rua atual continua, a não ser que tenha sido ela a mudada.
+     */
+    private fun replanejarResto(mudou: String?, msg: String?, novos: Boolean = false) {
+        val ex = _execucao.value ?: return
+        val s = setorAtivo.value ?: return
+        viewModelScope.launch {
+            val lista = repository.trechosSync(s.id).filter { it.id !in _foraHoje.value }
+            val atualP = ex.plano.getOrNull(ex.indice)?.takeIf { it.trechoId != mudou && lista.any { t -> t.id == it.trechoId } }
+            // Tira a passada atual da lista (no modo lado a lado, só aquele lado)
+            val semAtual = lista.mapNotNull { t ->
+                when {
+                    atualP == null || t.id != atualP.trechoId -> t
+                    ex.porRua -> null
+                    else -> t.copy(ladosFeitos = t.ladosFeitos or (1 shl atualP.lado))
+                }
+            }
+            val base = if (ex.porRua) RouteEngine.porRua(semAtual) else semAtual
+            val pos = posicaoAtual.value
+            val o = when {
+                atualP != null -> trechos.value.find { it.id == atualP.trechoId }?.let { RouteEngine.Local(RouteEngine.orientado(it, atualP.dir).last(), null) }
+                pos != null -> RouteEngine.Local(ponto(pos), null)
+                else -> null
+            } ?: origem(s)
+            val ordem = ordemManual.value
+            val seq = withContext(Dispatchers.Default) { planejar(base, o, destino(s), ordem) }
+            val novo = ex.plano.take(ex.indice) + listOfNotNull(atualP) + seq
+            _execucao.value = ex.copy(
+                plano = novo,
+                fase = when {
+                    ex.indice >= novo.size -> FaseExecucao.VOLTANDO
+                    atualP != null -> ex.fase
+                    else -> FaseExecucao.INDO
+                },
+                inicioPassada = if (atualP != null) ex.inicioPassada else System.currentTimeMillis()
+            )
+            limparDeteccao()
+            salvarExecucao()
+            msg?.let { avisar(it) }
+            if (atualP == null) passadaAtual()?.let { (p2, t2) -> falar("Próxima: " + descreverPassada(p2, t2)) }
+            pos?.let { acompanhar(it) }
         }
     }
 
@@ -660,22 +949,22 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         if (_calculando.value) return
         _calculando.value = true
         viewModelScope.launch {
-            if (prefs.getString("dia_${s.id}", "") != hoje()) {
-                repository.zerarProgresso(s.id)
-                prefs.edit().putString("dia_${s.id}", hoje()).apply()
-            }
-            val lista = repository.trechosSync(s.id)
-            val seq = withContext(Dispatchers.Default) { RouteEngine.otimizar(lista, origem(s), destino(s)) }
+            novoDiaSeNecessario(s)
+            val lista = repository.trechosSync(s.id).filter { it.id !in _foraHoje.value }
+            val rua = _porRua.value
+            val base = if (rua) RouteEngine.porRua(lista) else lista
+            val seq = withContext(Dispatchers.Default) { planejar(base, origem(s), destino(s), ordemManual.value) }
             _calculando.value = false
             if (seq.isEmpty()) {
                 avisar("Tudo já foi varrido hoje. Use \"Zerar progresso\" na aba Setor para recomeçar.")
                 return@launch
             }
             _modoMapa.value = ModoMapa.VER
-            _execucao.value = ExecucaoRota(setorId = s.id, plano = seq)
+            _execucao.value = ExecucaoRota(setorId = s.id, plano = seq, porRua = rua)
+            limparDeteccao()
             salvarExecucao()
             vibrar(80)
-            passadaAtual()?.let { (p, t) -> falar("Rota iniciada. ${seq.size} lados. Primeiro: ${descreverPassada(p, t)} Siga a linha azul até o começo.") }
+            passadaAtual()?.let { (p, t) -> falar("Rota iniciada. ${seq.size} ${if (rua) "ruas" else "lados"}. Primeira: ${descreverPassada(p, t)}") }
             posicaoAtual.value?.let { acompanhar(it) }
         }
     }
@@ -723,7 +1012,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
                 return
             }
             _execucao.value = ex.copy(metros = metros, fase = FaseExecucao.VOLTANDO)
-            _aviso.value = AvisoGps(StatusGpsAlerta.AMARELO, "ENTREGAR O CARRINHO", "Siga a linha azul até o ponto do carrinho.", d)
+            _aviso.value = AvisoGps(StatusGpsAlerta.AMARELO, "ENTREGAR O CARRINHO", "Siga a linha tracejada até o ponto do carrinho.", d)
             salvarExecucao()
             return
         }
@@ -733,14 +1022,26 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         when (ex.fase) {
             FaseExecucao.INDO -> {
                 val d0 = Geo.dist(p, pts.first())
+                val d1 = Geo.dist(p, pts.last())
+                // A equipe entrou pela outra ponta: vira o sentido em vez de mandar dar a volta
+                if (d1 < 25 && d1 < d0 && pr.total > 60 || (pr.distancia < 18 && pr.avanco > pr.total * 0.75 && pr.total > 60)) {
+                    val nova = ex.plano.toMutableList()
+                    nova[ex.indice] = passada.copy(dir = 1 - passada.dir)
+                    _execucao.value = ex.copy(plano = nova, metros = metros, fase = FaseExecucao.VARRENDO, inicioPassada = System.currentTimeMillis())
+                    _aviso.value = AvisoGps(StatusGpsAlerta.VERDE, "PODE VARRER", trecho.nomeRua)
+                    vibrar(150)
+                    falar("Pode varrer. " + descreverPassada(nova[ex.indice], trecho))
+                    salvarExecucao()
+                    return
+                }
                 if (d0 < 25 || (pr.distancia < 18 && pr.avanco < pr.total * 0.3)) {
                     _execucao.value = ex.copy(metros = metros, fase = FaseExecucao.VARRENDO, inicioPassada = System.currentTimeMillis())
-                    _aviso.value = AvisoGps(StatusGpsAlerta.VERDE, "PODE VARRER", "${trecho.nomeRua} · sarjeta à sua ${RouteEngine.ladoDaMao(passada.lado, passada.dir)}")
+                    _aviso.value = AvisoGps(StatusGpsAlerta.VERDE, "PODE VARRER", if (ex.porRua || trecho.lados <= 1) trecho.nomeRua else "${trecho.nomeRua} · sarjeta à sua ${RouteEngine.ladoDaMao(passada.lado, passada.dir)}")
                     vibrar(150)
                     falar("Pode varrer. " + descreverPassada(passada, trecho))
                 } else {
                     _execucao.value = ex.copy(metros = metros)
-                    _aviso.value = AvisoGps(StatusGpsAlerta.AMARELO, "VÁ ATÉ O COMEÇO", "Siga a linha azul até o início da ${trecho.nomeRua}.", d0)
+                    _aviso.value = AvisoGps(StatusGpsAlerta.AMARELO, "VÁ ATÉ A ${trecho.nomeRua.uppercase()}", "Siga a linha tracejada até a ponta da rua.", minOf(d0, d1))
                 }
             }
             FaseExecucao.VARRENDO -> {
@@ -775,7 +1076,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
             val (p, t) = atual
             val inicio = ex.inicioPassada
             viewModelScope.launch {
-                repository.registrarPassada(t.id, p.lado, inicio, System.currentTimeMillis(), Geo.comprimento(t.pontos()), pos)
+                repository.registrarPassada(t.id, if (ex.porRua) -1 else p.lado, inicio, System.currentTimeMillis(), Geo.comprimento(t.pontos()), pos)
             }
         }
         val novoIndice = ex.indice + 1
@@ -785,46 +1086,34 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
             fase = FaseExecucao.VARRENDO
         }
         _execucao.value = ex.copy(indice = novoIndice, fase = fase, inicioPassada = System.currentTimeMillis(), progresso = 0.0, fora = false)
+        limparDeteccao()
         salvarExecucao()
         if (auto) vibrar(100, 60, 100) else vibrar(60)
-        if (fase == FaseExecucao.VOLTANDO) falar("Último lado feito. Agora leve o carrinho de volta.")
+        val oQue = if (ex.porRua) "Rua" else "Lado"
+        if (fase == FaseExecucao.VOLTANDO) falar("Última ${if (ex.porRua) "rua" else "passada"} feita. Agora leve o carrinho de volta.")
         else prox?.let { (p2, t2) ->
             val mesma = atual != null && atual.second.id == t2.id
-            falar("Lado concluído. " + if (mesma) "Agora o outro lado da mesma rua." else "Agora: " + descreverPassada(p2, t2))
+            falar("$oQue concluíd${if (ex.porRua) "a" else "o"}. " + if (mesma) "Agora o outro lado da mesma rua." else "Próxima: " + descreverPassada(p2, t2))
         }
         avisar(
             when {
-                fase == FaseExecucao.VOLTANDO -> "Último lado feito! Agora leve o carrinho de volta."
-                auto -> "Lado concluído pelo GPS ✓"
-                else -> "Lado concluído ✓"
+                fase == FaseExecucao.VOLTANDO -> "Tudo feito! Agora leve o carrinho de volta."
+                auto -> "$oQue concluíd${if (ex.porRua) "a" else "o"} pelo GPS ✓"
+                else -> "$oQue concluíd${if (ex.porRua) "a" else "o"} ✓"
             }
         )
         pos?.let { acompanhar(it) }
     }
 
-    fun pularPassada(motivo: String) {
-        val ex = _execucao.value ?: return
-        val atual = passadaAtual(ex)
-        if (atual != null) {
-            val tipo = when {
-                motivo.contains("bloque", true) || motivo.contains("obra", true) -> TipoOcorrencia.RUA_BLOQUEADA
-                motivo.contains("chuva", true) -> TipoOcorrencia.CHUVA_FORTE
-                motivo.contains("segur", true) -> TipoOcorrencia.RISCO_SEGURANCA
-                motivo.contains("carro", true) -> TipoOcorrencia.ACESSO_IMPOSSIVEL
-                else -> TipoOcorrencia.OUTRO
-            }
-            registrarOcorrencia(tipo, "Lado pulado: $motivo")
-        }
-        val novoIndice = ex.indice + 1
-        _execucao.value = ex.copy(
-            indice = novoIndice,
-            fase = if (novoIndice >= ex.plano.size) FaseExecucao.VOLTANDO else FaseExecucao.INDO,
-            inicioPassada = System.currentTimeMillis(), progresso = 0.0, fora = false,
-            pulados = ex.pulados + "${atual?.second?.nomeRua ?: "?"} ($motivo)"
-        )
-        salvarExecucao()
-        passadaAtual()?.let { (p2, t2) -> falar("Pulado. Próximo: " + descreverPassada(p2, t2)) }
-        posicaoAtual.value?.let { acompanhar(it) }
+    /** Pular a rua atual: sai da rota de hoje (dá para trazer de volta tocando nela no mapa). */
+    fun pularRuaAtual() {
+        val atual = passadaAtual() ?: return
+        foraDeHoje(atual.second, true)
+    }
+
+    fun trazerTodasDeVolta() {
+        salvarForaHoje(emptySet())
+        if (_execucao.value != null) replanejarResto(null, "Ruas puladas voltaram para a rota.") else avisar("Ruas puladas voltaram para a rota.")
     }
 
     /** Recalcula o resto da rota a partir de onde a pessoa está. */
@@ -834,9 +1123,10 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         val pos = posicaoAtual.value
         viewModelScope.launch {
             _calculando.value = true
-            val lista = repository.trechosSync(s.id)
+            val lista = repository.trechosSync(s.id).filter { it.id !in _foraHoje.value }
             val o = if (pos != null) RouteEngine.Local(ponto(pos), null) else origem(s)
-            val seq = withContext(Dispatchers.Default) { RouteEngine.otimizar(lista, o, destino(s)) }
+            val base = if (ex.porRua) RouteEngine.porRua(lista) else lista
+            val seq = withContext(Dispatchers.Default) { planejar(base, o, destino(s), ordemManual.value) }
             _calculando.value = false
             val novo = ex.plano.take(ex.indice) + seq
             _execucao.value = ex.copy(
@@ -1038,6 +1328,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         o.put("inicioPassada", ex.inicioPassada)
         o.put("metros", ex.metros)
         o.put("pulados", JSONArray(ex.pulados))
+        o.put("porRua", ex.porRua)
         prefs.edit().putString("execucao", o.toString()).apply()
     }
 
@@ -1058,7 +1349,8 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
                 inicio = o.getLong("inicio"),
                 inicioPassada = o.getLong("inicioPassada"),
                 metros = o.getDouble("metros"),
-                pulados = if (pul == null) emptyList() else (0 until pul.length()).map { pul.getString(it) }
+                pulados = if (pul == null) emptyList() else (0 until pul.length()).map { pul.getString(it) },
+                porRua = o.optBoolean("porRua", false)
             )
         }
     } catch (e: Exception) {
