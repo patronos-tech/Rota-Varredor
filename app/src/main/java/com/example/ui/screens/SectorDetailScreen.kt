@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,7 +66,16 @@ fun SectorDetailScreen(
     val porRua by viewModel.porRua.collectAsState()
     val context = LocalContext.current
 
-    var folhaAberta by remember { mutableStateOf<Int?>(null) }
+    var folhaAberta by remember { mutableStateOf<String?>(null) }
+    // Fotos da folha: escolher da galeria (não precisa de permissão)
+    val fotosNovo = remember { mutableStateListOf<android.net.Uri>() }
+    val escolherFotosNovo = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
+        fotosNovo.clear(); fotosNovo.addAll(uris)
+    }
+    val escolherFotosSetor = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
+        viewModel.adicionarFotosDaFolha(uris)
+    }
+    val pedirFoto = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
     var trechoEditando by remember { mutableStateOf<TrechoEntity?>(null) }
     var dialogoImportar by remember { mutableStateOf(false) }
     var dialogoNovo by remember { mutableStateOf(false) }
@@ -103,6 +116,19 @@ fun SectorDetailScreen(
                     ) {
                         Text(st.codigo + if (ehHoje) " · HOJE" else "", color = RV.Branco, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
                     }
+                }
+                // Adicionar setor (fica sempre à vista)
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(13.dp))
+                        .border(1.5.dp, RV.LaranjaClaro, RoundedCornerShape(13.dp))
+                        .clickable { fotosNovo.clear(); dialogoNovo = true }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, tint = RV.LaranjaClaro, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Novo setor", color = RV.LaranjaClaro, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
                 }
             }
         }
@@ -175,17 +201,27 @@ fun SectorDetailScreen(
 
             // Folha da Prefeitura
             val folhas = folhasDoSetor(s.folhas)
-            if (folhas.isNotEmpty()) {
-                item {
-                    CartaoRV {
-                        TituloCartao(Icons.Filled.Description, "Folha da Prefeitura", "Toque para ampliar")
-                        Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            folhas.forEach { f ->
-                                Image(
-                                    painter = painterResource(f), contentDescription = "Folha do setor", contentScale = ContentScale.Crop,
-                                    modifier = Modifier.weight(1f).height(96.dp).clip(RoundedCornerShape(14.dp)).clickable { folhaAberta = f }
-                                )
+            item {
+                CartaoRV {
+                    TituloCartao(Icons.Filled.Description, "Folha da Prefeitura", if (folhas.isEmpty()) "Ponha a foto para ver enquanto marca as ruas" else "Toque para ampliar")
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        folhas.take(3).forEach { f ->
+                            FolhaImagem(f, Modifier.weight(1f).height(96.dp).clip(RoundedCornerShape(14.dp)).clickable { folhaAberta = f })
+                        }
+                        if (folhas.size < 4) {
+                            Column(
+                                Modifier
+                                    .weight(1f)
+                                    .height(96.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .border(1.5.dp, Color(0x66FFFFFF), RoundedCornerShape(14.dp))
+                                    .clickable { escolherFotosSetor.launch(pedirFoto) },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, tint = RV.LaranjaClaro, modifier = Modifier.size(28.dp))
+                                Text("Pôr foto", color = RV.Branco, fontSize = 12.sp)
                             }
                         }
                     }
@@ -197,6 +233,15 @@ fun SectorDetailScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
                     Text(if (trechos.isEmpty()) "Nenhuma rua ainda" else "Ruas na ordem da rota", color = RV.Branco, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
                     if (trechos.isNotEmpty()) Text("${trechos.size} trechos", color = RV.TextoSuave, fontSize = 12.sp)
+                }
+            }
+            if (trechos.isEmpty()) {
+                item {
+                    CartaoRV {
+                        Text("Marque as ruas pintadas da folha no mapa. Depois o app calcula sozinho o melhor percurso.", color = RV.TextoSuave, fontSize = 13.5.sp, lineHeight = 18.sp)
+                        Spacer(Modifier.height(10.dp))
+                        BotaoLaranja("MARCAR AS RUAS NO MAPA", Icons.Filled.Edit, altura = 52.dp, enabled = execucao == null) { viewModel.iniciarMontagem(); onNavegarParaExecucao() }
+                    }
                 }
             }
             items(mostrar, key = { it.id }) { t -> TrechoItemCard(t, ordem[t.id]) { trechoEditando = t } }
@@ -231,6 +276,10 @@ fun SectorDetailScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                     BotaoContorno("Buscar o carrinho pelo endereço", Icons.Filled.Search, Modifier.fillMaxWidth()) { dialogoEndereco = true }
+                    if (s.folhas.contains("arquivo:")) {
+                        Spacer(Modifier.height(8.dp))
+                        BotaoContorno("Tirar as fotos da folha que eu pus", Icons.Filled.Delete, Modifier.fillMaxWidth()) { viewModel.tirarFotosDaFolha() }
+                    }
 
                     SeparadorAjustes("Colegas")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -247,7 +296,7 @@ fun SectorDetailScreen(
 
                     SeparadorAjustes("Setores")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        BotaoContorno("Novo setor", Icons.Filled.Add, Modifier.weight(1f)) { dialogoNovo = true }
+                        BotaoContorno("Novo setor", Icons.Filled.Add, Modifier.weight(1f)) { fotosNovo.clear(); dialogoNovo = true }
                         BotaoContorno("Apagar este", Icons.Filled.Delete, Modifier.weight(1f), cor = RV.VermelhoClaro) { dialogoApagar = true }
                     }
                 }
@@ -332,19 +381,29 @@ fun SectorDetailScreen(
             onDismissRequest = { dialogoNovo = false },
             title = { Text("Novo setor", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = codigo, onValueChange = { codigo = it }, label = { Text("Código (está na folha)") }, singleLine = true)
-                    OutlinedTextField(value = endereco, onValueChange = { endereco = it }, label = { Text("Endereço do carrinho") }, singleLine = true)
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(value = codigo, onValueChange = { codigo = it }, label = { Text("Código (está na folha, ex.: IQ20302VJ0045)") }, singleLine = true)
                     Text("Dias", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         NOMES_DIAS.forEachIndexed { i, d ->
                             EscolhaLados(d, i in dias, Modifier) { if (i in dias) dias.remove(i) else dias.add(i) }
                         }
                     }
+                    OutlinedTextField(value = endereco, onValueChange = { endereco = it }, label = { Text("Endereço do carrinho (se souber)") }, singleLine = true)
+                    BotaoContorno(
+                        if (fotosNovo.isEmpty()) "Pôr as fotos da folha" else "${fotosNovo.size} foto${if (fotosNovo.size > 1) "s" else ""} escolhida${if (fotosNovo.size > 1) "s" else ""} ✓",
+                        Icons.Filled.AddPhotoAlternate, Modifier.fillMaxWidth(), altura = 46.dp
+                    ) { escolherFotosNovo.launch(pedirFoto) }
+                    Text("Depois você marca no mapa as ruas pintadas e o app calcula o melhor percurso.", fontSize = 12.5.sp, color = RV.TextoSuave)
                 }
             },
             confirmButton = {
-                TextButton(onClick = { viewModel.criarSetor(codigo, endereco, dias.sorted().joinToString(","), ""); dialogoNovo = false }) { Text("Criar", fontWeight = FontWeight.Bold) }
+                TextButton(onClick = {
+                    if (viewModel.criarSetor(codigo, endereco, dias.sorted().joinToString(","), "", fotosNovo.toList())) {
+                        dialogoNovo = false
+                        onNavegarParaExecucao()
+                    }
+                }) { Text("Criar", fontWeight = FontWeight.Bold) }
             },
             dismissButton = { TextButton(onClick = { dialogoNovo = false }) { Text("Cancelar") } }
         )

@@ -1,6 +1,12 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.net.Uri
+import java.io.File
+import java.io.FileOutputStream
 import android.content.Context
 import android.os.Build
 import android.os.VibrationEffect
@@ -552,14 +558,16 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
             }
     }
 
-    fun buscarEnderecoCarrinho(endereco: String) {
-        val s = setorAtivo.value ?: return
+    fun buscarEnderecoCarrinho(endereco: String, setorId: String? = null) {
+        val id = setorId ?: setorAtivo.value?.id ?: return
         viewModelScope.launch {
             val p = OsmService.geocodificar(endereco)
             if (p == null) {
-                avisar("Não achei esse endereço. Marque o ponto no mapa.")
+                avisar("Não achei esse endereço. Marque o ponto do carrinho no mapa.")
                 return@launch
             }
+            // Lê o setor de novo do banco (pode ter mudado enquanto buscava o endereço)
+            val s = repository.setor(id) ?: return@launch
             repository.salvarSetor(
                 s.copy(
                     enderecoCarrinho = endereco, pontoRetiradaLat = p.lat, pontoRetiradaLon = p.lon,
@@ -640,23 +648,88 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch { repository.salvarSetor(s.copy(diasSemana = diasSemana, periodo = periodo)) }
     }
 
-    fun criarSetor(codigo: String, endereco: String, dias: String, periodo: String) {
-        val cod = codigo.trim().uppercase()
-        if (cod.isBlank()) return avisar("Digite o código do setor.")
-        if (todosSetores.value.any { it.id == cod }) return avisar("Esse setor já existe.")
+    /** Novo setor: código, dias, endereço do carrinho e (se quiser) as fotos da folha da Prefeitura. */
+    fun criarSetor(codigo: String, endereco: String, dias: String, periodo: String, fotos: List<Uri> = emptyList()): Boolean {
+        val cod = codigo.trim().uppercase().replace(" ", "")
+        if (cod.isBlank()) { avisar("Digite o código do setor (está na folha)."); return false }
+        if (todosSetores.value.any { it.id == cod }) { avisar("Esse setor já existe."); return false }
+        if (_execucao.value != null) { avisar("Encerre a varrição antes."); return false }
         val base = setorAtivo.value?.let { carrinho(it) } ?: Ponto(-23.54, -46.47)
         viewModelScope.launch {
-            repository.salvarSetor(
-                SetorEntity(
-                    id = cod, codigo = cod, nome = "Setor $cod", descricao = "Varrição manual de sarjetas",
-                    pontoRetiradaLat = base.lat, pontoRetiradaLon = base.lon, pontoRetiradaNome = endereco.ifBlank { "Ponto do carrinho" },
-                    pontoDevolucaoLat = base.lat, pontoDevolucaoLon = base.lon, pontoDevolucaoNome = endereco.ifBlank { "Ponto do carrinho" },
-                    dataCriacao = System.currentTimeMillis(),
-                    diasSemana = dias, periodo = periodo, enderecoCarrinho = endereco
-                )
+            val novo = SetorEntity(
+                id = cod, codigo = cod, nome = "Setor $cod", descricao = "Varrição manual de sarjetas",
+                pontoRetiradaLat = base.lat, pontoRetiradaLon = base.lon, pontoRetiradaNome = endereco.ifBlank { "Ponto do carrinho" },
+                pontoDevolucaoLat = base.lat, pontoDevolucaoLon = base.lon, pontoDevolucaoNome = endereco.ifBlank { "Ponto do carrinho" },
+                dataCriacao = System.currentTimeMillis(),
+                diasSemana = dias, periodo = periodo, enderecoCarrinho = endereco
             )
+            repository.salvarSetor(novo)
+            if (fotos.isNotEmpty()) {
+                val chaves = guardarFotos(cod, fotos)
+                if (chaves.isNotEmpty()) repository.salvarSetor(novo.copy(folhas = chaves.joinToString(",")))
+            }
             selecionarSetor(cod)
-            if (endereco.isNotBlank()) buscarEnderecoCarrinho(endereco)
+            if (endereco.isNotBlank()) buscarEnderecoCarrinho(endereco, cod)
+            avisar("Setor $cod criado. Agora marque o carrinho e as ruas.")
+        }
+        return true
+    }
+
+    /** Guarda as fotos da folha dentro do app (reduzidas e de pé, como foram tiradas). */
+    private suspend fun guardarFotos(setorId: String, uris: List<Uri>): List<String> = withContext(Dispatchers.IO) {
+        val ctx = getApplication<Application>()
+        val pasta = File(ctx.filesDir, "folhas").apply { mkdirs() }
+        uris.mapIndexedNotNull { i, uri ->
+            try {
+                val cr = ctx.contentResolver
+                val orient = cr.openInputStream(uri)?.use {
+                    android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL)
+                } ?: android.media.ExifInterface.ORIENTATION_NORMAL
+                val giro = when (orient) {
+                    android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+                val op = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, op) }
+                var amostra = 1
+                while (maxOf(op.outWidth, op.outHeight) / (amostra * 2) >= 2400) amostra *= 2
+                var bmp = cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = amostra }) }
+                    ?: return@mapIndexedNotNull null
+                if (giro != 0f) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(giro) }, true)
+                val arq = File(pasta, "${setorId}_${System.currentTimeMillis()}_$i.jpg")
+                FileOutputStream(arq).use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+                "arquivo:" + arq.absolutePath
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
+
+    /** Põe fotos da folha da Prefeitura no setor escolhido. */
+    fun adicionarFotosDaFolha(uris: List<Uri>) {
+        val id = setorAtivo.value?.id ?: return
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val novas = guardarFotos(id, uris)
+            if (novas.isEmpty()) return@launch avisar("Não consegui abrir a foto.")
+            val s = repository.setor(id) ?: return@launch
+            val atuais = s.folhas.split(",").map { it.trim() }.filter { it.isNotBlank() }
+            repository.salvarSetor(s.copy(folhas = (atuais + novas).joinToString(",")))
+            avisar(if (novas.size > 1) "${novas.size} fotos da folha guardadas." else "Foto da folha guardada.")
+        }
+    }
+
+    /** Tira as fotos que a pessoa pôs (as folhas que vêm no app ficam). */
+    fun tirarFotosDaFolha() {
+        val id = setorAtivo.value?.id ?: return
+        viewModelScope.launch {
+            val s = repository.setor(id) ?: return@launch
+            val (fotos, doApp) = s.folhas.split(",").map { it.trim() }.filter { it.isNotBlank() }.partition { it.startsWith("arquivo:") }
+            withContext(Dispatchers.IO) { fotos.forEach { runCatching { File(it.removePrefix("arquivo:")).delete() } } }
+            repository.salvarSetor(s.copy(folhas = doApp.joinToString(",")))
+            avisar("Fotos tiradas.")
         }
     }
 

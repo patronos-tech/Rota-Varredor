@@ -75,7 +75,7 @@ fun ExecutionScreen(
 
     var seguir by remember { mutableStateOf(true) }
     var enquadrar by remember { mutableIntStateOf(0) }
-    var folhaAberta by remember { mutableStateOf<Int?>(null) }
+    var folhaAberta by remember { mutableStateOf<String?>(null) }
     var girar by remember { mutableStateOf(false) }
     var zoomMais by remember { mutableIntStateOf(0) }
     var zoomMenos by remember { mutableIntStateOf(0) }
@@ -391,7 +391,7 @@ private fun AvisoCompacto(aviso: AvisoGps) {
 
 /* ---------- Antes de começar: a rota do dia ---------- */
 @Composable
-private fun PainelPlano(viewModel: RotaVarredorViewModel, s: SetorEntity, plano: PlanoRota?, abrirFolha: (Int) -> Unit) {
+private fun PainelPlano(viewModel: RotaVarredorViewModel, s: SetorEntity, plano: PlanoRota?, abrirFolha: (String) -> Unit) {
     val calculando by viewModel.calculando.collectAsState()
     val posicao by viewModel.posicaoAtual.collectAsState()
     val trechos by viewModel.trechos.collectAsState()
@@ -456,13 +456,30 @@ private fun PainelPlano(viewModel: RotaVarredorViewModel, s: SetorEntity, plano:
 
 /* ---------- Setor ainda sem ruas ---------- */
 @Composable
-private fun PainelSemTrechos(viewModel: RotaVarredorViewModel, s: SetorEntity, onIrParaSetor: () -> Unit, abrirFolha: (Int) -> Unit) {
+private fun PainelSemTrechos(viewModel: RotaVarredorViewModel, s: SetorEntity, onIrParaSetor: () -> Unit, abrirFolha: (String) -> Unit) {
+    val posicao by viewModel.posicaoAtual.collectAsState()
     Text("${s.codigo}: falta marcar as ruas", color = RV.Branco, fontSize = 20.sp, fontWeight = FontWeight.Bold)
     Text(
-        "Com a folha na mão, toque em Montar trechos e marque cada rua pintada de azul (dá para digitar o nome). Só precisa fazer uma vez — depois dá para mandar para os colegas.",
+        "Só precisa fazer uma vez. Depois o app calcula sozinho o melhor percurso, começando perto do carrinho.",
         fontSize = 14.sp, color = RV.TextoSuave
     )
-    BotaoLaranja("MONTAR TRECHOS", Icons.Filled.Edit) { viewModel.iniciarMontagem() }
+    // 1. Carrinho
+    CartaoRV(padding = 12.dp) {
+        TituloCartao(Icons.Filled.ShoppingCart, "1. Onde pega o carrinho", s.pontoRetiradaNome) {
+            if (s.carrinhoConfirmado) SeloRV("OK", Color(0x2E22C55E), RV.VerdeMenta)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            BotaoContorno(if (posicao != null) "Estou nele" else "Sem GPS", Icons.Filled.MyLocation, Modifier.weight(1f), altura = 44.dp, enabled = posicao != null) { viewModel.carrinhoAqui() }
+            BotaoContorno("Marcar no mapa", Icons.Filled.Place, Modifier.weight(1f), altura = 44.dp) { viewModel.marcarCarrinhoNoMapa() }
+        }
+    }
+    // 2. Ruas
+    CartaoRV(padding = 12.dp) {
+        TituloCartao(Icons.Filled.Edit, "2. Marcar as ruas pintadas", "Toque no começo e no fim de cada rua, ou digite o nome")
+        Spacer(Modifier.height(10.dp))
+        BotaoLaranja("MARCAR AS RUAS NO MAPA", Icons.Filled.Edit, altura = 52.dp) { viewModel.iniciarMontagem() }
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         folhasDoSetor(s.folhas).firstOrNull()?.let { f -> BotaoContorno("Ver a folha", Icons.Filled.Description, Modifier.weight(1f)) { abrirFolha(f) } }
         BotaoContorno("Importar de colega", Icons.Filled.ContentPaste, Modifier.weight(1f)) { onIrParaSetor() }
@@ -564,7 +581,7 @@ private fun BuscaRuaDialog(viewModel: RotaVarredorViewModel, onFechar: () -> Uni
 
 /* ---------- Durante a varrição: painel pequeno, o mapa fica grande ---------- */
 @Composable
-private fun PainelExecucao(viewModel: RotaVarredorViewModel, s: SetorEntity, bussola: Float?, abrirFolha: (Int) -> Unit) {
+private fun PainelExecucao(viewModel: RotaVarredorViewModel, s: SetorEntity, bussola: Float?, abrirFolha: (String) -> Unit) {
     val ex = viewModel.execucao.collectAsState().value ?: return
     val emPausa by viewModel.emPausa.collectAsState()
     val trechos by viewModel.trechos.collectAsState()
