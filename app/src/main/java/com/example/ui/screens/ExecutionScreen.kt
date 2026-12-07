@@ -255,10 +255,13 @@ fun ExecutionScreen(
                         },
                         color = RV.TextoSuave, fontSize = 14.sp
                     )
-                    if (fora) {
-                        BotaoLaranja("VOLTAR A FAZER ESTA RUA", Icons.Filled.Undo, altura = 54.dp) { viewModel.foraDeHoje(t, false) }
-                    } else if (!feita) {
-                        BotaoLaranja("PULAR ESTA RUA HOJE", Icons.Filled.SkipNext, altura = 54.dp) { viewModel.foraDeHoje(t, true) }
+                    when {
+                        feita -> BotaoContorno("Ainda falta (desmarcar)", Icons.Filled.Undo, Modifier.fillMaxWidth(), altura = 50.dp) { viewModel.marcarFeita(t, false) }
+                        fora -> BotaoLaranja("VOLTAR A FAZER ESTA RUA", Icons.Filled.Undo, altura = 54.dp) { viewModel.foraDeHoje(t, false) }
+                        else -> {
+                            BotaoLaranja("RUA FINALIZADA", Icons.Filled.Check, altura = 56.dp) { viewModel.finalizarRua(t) }
+                            BotaoContorno("Pular esta rua hoje", Icons.Filled.SkipNext, Modifier.fillMaxWidth(), cor = RV.LaranjaClaro, altura = 50.dp) { viewModel.foraDeHoje(t, true) }
+                        }
                     }
                 }
             },
@@ -674,7 +677,7 @@ private fun PainelExecucao(viewModel: RotaVarredorViewModel, s: SetorEntity, bus
         if (voltando) {
             BotaoLaranja("ENTREGUEI O CARRINHO", Icons.Filled.Check, altura = 58.dp) { viewModel.encerrarRota(true) }
         } else {
-            BotaoLaranja(if (ex.porRua) "TERMINEI ESTA RUA" else "TERMINEI ESTE LADO", Icons.Filled.Check, altura = 58.dp) { viewModel.concluirPassada(false) }
+            BotaoLaranja(if (ex.porRua) "RUA FINALIZADA" else "LADO FINALIZADO", Icons.Filled.Check, altura = 58.dp) { viewModel.concluirPassada(false) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!voltando) {

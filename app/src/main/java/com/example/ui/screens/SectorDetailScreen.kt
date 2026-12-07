@@ -244,7 +244,9 @@ fun SectorDetailScreen(
                     }
                 }
             }
-            items(mostrar, key = { it.id }) { t -> TrechoItemCard(t, ordem[t.id]) { trechoEditando = t } }
+            items(mostrar, key = { it.id }) { t ->
+                TrechoItemCard(t, ordem[t.id], onFinalizar = { feita -> if (feita) viewModel.finalizarRua(t) else viewModel.marcarFeita(t, false) }) { trechoEditando = t }
+            }
             if (ordenados.size > 6) {
                 item {
                     BotaoContorno(if (verTodos) "Mostrar menos" else "Ver todas as ${ordenados.size}", if (verTodos) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, Modifier.fillMaxWidth(), altura = 44.dp) { verTodos = !verTodos }
@@ -474,7 +476,7 @@ fun EscolhaLados(texto: String, selecionado: Boolean, modifier: Modifier = Modif
 }
 
 @Composable
-fun TrechoItemCard(trecho: TrechoEntity, ordem: Int?, onClick: () -> Unit) {
+fun TrechoItemCard(trecho: TrechoEntity, ordem: Int?, onFinalizar: ((Boolean) -> Unit)? = null, onClick: () -> Unit) {
     val total = trecho.lados.coerceIn(1, 2)
     val pendentes = trecho.ladosPendentes()
     val feito = pendentes == 0
@@ -491,7 +493,23 @@ fun TrechoItemCard(trecho: TrechoEntity, ordem: Int?, onClick: () -> Unit) {
                 Text(trecho.nomeRua, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, color = RV.Branco)
                 Text("${metrosTexto(Geo.comprimento(trecho.pontos()))} · ${if (total == 2) "2 lados" else "1 lado"}", fontSize = 12.sp, color = RV.TextoSuave)
             }
-            SeloRV("${total - pendentes}/$total", if (feito) Color(0x2E22C55E) else RV.LaranjaFundo, if (feito) RV.VerdeMenta else RV.LaranjaClaro)
+            if (onFinalizar == null) {
+                SeloRV("${total - pendentes}/$total", if (feito) Color(0x2E22C55E) else RV.LaranjaFundo, if (feito) RV.VerdeMenta else RV.LaranjaClaro)
+            } else {
+                // Botão "Rua finalizada": marca ou desmarca a rua de hoje
+                Column(
+                    Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (feito) RV.VerdeOk else Color.Transparent)
+                        .border(1.5.dp, if (feito) RV.VerdeOk else RV.LaranjaClaro, RoundedCornerShape(12.dp))
+                        .clickable { onFinalizar(!feito) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(Icons.Filled.Check, contentDescription = if (feito) "Desmarcar" else "Rua finalizada", tint = if (feito) RV.Branco else RV.LaranjaClaro, modifier = Modifier.size(20.dp))
+                    Text(if (feito) "Feita" else "Finalizar", color = if (feito) RV.Branco else RV.LaranjaClaro, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
     }
 }

@@ -793,6 +793,18 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    /**
+     * "Rua finalizada" (tocando na rua no mapa ou na lista do setor).
+     * Se for a rua atual da varrição, conta como concluída (com o tempo); se não, só marca como feita.
+     */
+    fun finalizarRua(t: TrechoEntity) {
+        _ruaTocada.value = null
+        val ex = _execucao.value
+        val atual = ex?.let { passadaAtual(it) }
+        if (ex != null && ex.porRua && atual?.second?.id == t.id) concluirPassada(false)
+        else marcarFeita(t, true)
+    }
+
     /** "Já está feita": marca a rua como varrida hoje e tira da rota. */
     fun marcarFeita(t: TrechoEntity, feita: Boolean = true) {
         _ruaTocada.value = null
@@ -800,8 +812,8 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch {
             novoDiaSeNecessario(s)
             repository.marcarFeito(t.id, feita)
-            if (_execucao.value != null) replanejarResto(t.id, if (feita) "${t.nomeRua}: marcada como feita." else null)
-            else avisar(if (feita) "${t.nomeRua}: marcada como feita." else "${t.nomeRua}: volta a faltar.")
+            if (_execucao.value != null) replanejarResto(t.id, if (feita) "${t.nomeRua}: finalizada ✓" else "${t.nomeRua}: volta a faltar.")
+            else avisar(if (feita) "${t.nomeRua}: finalizada ✓" else "${t.nomeRua}: volta a faltar.")
         }
     }
 
