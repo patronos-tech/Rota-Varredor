@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -149,7 +148,7 @@ fun ExecutionScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 when {
-                    emRota -> AvisoCompacto(if (emPausa) AvisoGps(StatusGpsAlerta.CINZA, "EM PAUSA", "Toque em Retomar para continuar.") else aviso, onde, pos)
+                    emRota -> AvisoCompacto(if (emPausa) AvisoGps(StatusGpsAlerta.CINZA, "EM PAUSA", "Toque em Retomar para continuar.") else aviso)
                     modo == ModoMapa.MONTAR -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PilulaMapa("Montando trechos", Icons.Filled.Edit)
                         s?.let { st -> folhasDoSetor(st.folhas).firstOrNull()?.let { f -> PilulaMapa("Folha", Icons.Filled.Image) { folhaAberta = f } } }
@@ -157,7 +156,7 @@ fun ExecutionScreen(
                     modo == ModoMapa.CARRINHO -> PilulaMapa("Toque onde você PEGA o carrinho", Icons.Filled.ShoppingCart)
                     modo == ModoMapa.DEVOLUCAO -> PilulaMapa("Toque onde você ENTREGA o carrinho", Icons.Filled.ShoppingCart)
                 }
-                if (modo == ModoMapa.VER && !emRota) OndeEstou(onde, pos)
+                if (modo == ModoMapa.VER) OndeEstou(onde, pos)
             }
             // Botões do mapa, grandes, do lado direito
             Column(
@@ -200,7 +199,7 @@ fun ExecutionScreen(
         Column(
             Modifier
                 .fillMaxWidth()
-                .offset(y = if (emRota) 0.dp else (-18).dp)
+                .offset(y = (-18).dp)
                 .shadow(16.dp, RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
                 .background(RV.Fundo, RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
                 .heightIn(max = alturaMaxPainel)
@@ -299,23 +298,6 @@ private fun encaixarNaRua(pos: PontoGps?, destaque: List<Ponto>?, trechos: List<
     return pos
 }
 
-/** Botão quadrado com ícone e nome pequeno embaixo (ao lado do botão laranja). */
-@Composable
-private fun BotaoQuadrado(icone: ImageVector, texto: String, cor: Color, onClick: () -> Unit) {
-    Column(
-        Modifier
-            .size(width = 62.dp, height = 54.dp)
-            .clip(RoundedCornerShape(15.dp))
-            .border(1.6.dp, cor.copy(alpha = 0.6f), RoundedCornerShape(15.dp))
-            .clickable(onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(icone, contentDescription = texto, tint = cor, modifier = Modifier.size(24.dp))
-        Text(texto, color = cor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
 /** Botão redondo branco por cima do mapa (grande, para usar de luva). */
 @Composable
 private fun BotaoMapa(icone: ImageVector, descricao: String, ativo: Boolean = false, onClick: () -> Unit) {
@@ -374,7 +356,7 @@ private fun OndeEstou(onde: Pair<String, String?>?, pos: PontoGps?) {
 
 /** Aviso da rota numa faixa só (verde = certo, laranja = indo, vermelho = fora). */
 @Composable
-private fun AvisoCompacto(aviso: AvisoGps, onde: Pair<String, String?>?, pos: PontoGps?) {
+private fun AvisoCompacto(aviso: AvisoGps) {
     val cor = when (aviso.status) {
         StatusGpsAlerta.VERDE -> Color(0xFF16A34A)
         StatusGpsAlerta.AMARELO -> RV.LaranjaEscuro
@@ -397,16 +379,12 @@ private fun AvisoCompacto(aviso: AvisoGps, onde: Pair<String, String?>?, pos: Po
         Icon(icone, contentDescription = null, tint = RV.Branco, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f, fill = false)) {
-            val metros = if (aviso.metros > 0 && aviso.status != StatusGpsAlerta.CINZA) " · " + metrosTexto(aviso.metros) else ""
-            Text(aviso.titulo + metros, color = RV.Branco, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            // Segunda linha: onde a pessoa está (ajuda a se localizar) e a precisão do GPS
-            val linha = when {
-                pos == null -> "Procurando o GPS…"
-                onde == null -> aviso.detalhe
-                onde.first.startsWith("Fora") -> onde.first + " · GPS ±${pos.precisaoMetros.toInt()} m"
-                else -> "Você está na ${onde.first} · GPS ±${pos.precisaoMetros.toInt()} m"
-            }
-            Text(linha, color = Color(0xF2FFFFFF), fontSize = 11.5.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(aviso.titulo, color = RV.Branco, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1)
+            Text(aviso.detalhe, color = Color(0xE6FFFFFF), fontSize = 11.5.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+        if (aviso.metros > 0 && aviso.status != StatusGpsAlerta.CINZA) {
+            Spacer(Modifier.width(8.dp))
+            Text(metrosTexto(aviso.metros), color = RV.Branco, fontWeight = FontWeight.Bold, fontSize = 14.sp)
         }
     }
 }
@@ -635,47 +613,60 @@ private fun PainelExecucao(viewModel: RotaVarredorViewModel, s: SetorEntity, bus
     Column(
         Modifier
             .navigationBarsPadding()
-            .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        BarraRV(if (ex.plano.isEmpty()) 1f else ex.indice.toFloat() / ex.plano.size, altura = 4.dp)
+        BarraRV(if (ex.plano.isEmpty()) 1f else ex.indice.toFloat() / ex.plano.size, altura = 6.dp)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
-                    .size(44.dp)
-                    .background(Brush.linearGradient(listOf(Color(0xFFFB923C), RV.LaranjaEscuro)), RoundedCornerShape(13.dp)),
+                    .size(54.dp)
+                    .shadow(8.dp, RoundedCornerShape(16.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFFFB923C), RV.LaranjaEscuro)), RoundedCornerShape(16.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Filled.Navigation, contentDescription = "Para onde ir", tint = RV.Branco, modifier = Modifier.size(28.dp).rotate(giroSeta))
+                Icon(Icons.Filled.Navigation, contentDescription = "Para onde ir", tint = RV.Branco, modifier = Modifier.size(34.dp).rotate(giroSeta))
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 if (voltando || atual == null) {
-                    Text("Entregar o carrinho", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = RV.Branco, maxLines = 1)
-                    Text(s.pontoDevolucaoNome, fontSize = 12.sp, color = RV.TextoSuave, maxLines = 1)
+                    Text("Entregar o carrinho", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RV.Branco, lineHeight = 23.sp)
+                    Text(s.pontoDevolucaoNome, fontSize = 12.5.sp, color = RV.TextoSuave, maxLines = 1)
                 } else {
                     val (p, t) = atual
-                    Text(t.nomeRua, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = RV.Branco, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(t.nomeRua, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RV.Branco, lineHeight = 23.sp, maxLines = 2)
                     val comp = metrosTexto(Geo.comprimento(t.pontos()))
-                    val sub = if (ex.porRua || t.lados.coerceIn(1, 2) == 1) comp + (proxNome?.let { " · depois: $it" } ?: "")
-                        else "Sarjeta à sua ${RouteEngine.ladoDaMao(p.lado, p.dir).uppercase()} · $comp"
-                    Text(sub, fontSize = 12.sp, color = RV.TextoSuave, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    if (ex.porRua || t.lados.coerceIn(1, 2) == 1) {
+                        Text(comp + (proxNome?.let { " · depois: $it" } ?: ""), fontSize = 12.5.sp, color = RV.TextoSuave, maxLines = 1)
+                    } else {
+                        Row {
+                            Text("Sarjeta à sua ", fontSize = 12.5.sp, color = RV.TextoSuave)
+                            Text(RouteEngine.ladoDaMao(p.lado, p.dir).uppercase(), fontSize = 12.5.sp, color = RV.LaranjaClaro, fontWeight = FontWeight.Bold)
+                            Text(" · $comp", fontSize = 12.5.sp, color = RV.TextoSuave)
+                        }
+                    }
                 }
             }
             Spacer(Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
-                Text("$feitas/$total", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = RV.Branco)
-                Text("~${horaTexto(horaFim)}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (passaDoTurno) RV.VermelhoClaro else RV.LaranjaClaro)
+                Text("$feitas/$total", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = RV.Branco)
+                Text("~${horaTexto(horaFim)}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (passaDoTurno) RV.VermelhoClaro else RV.LaranjaClaro)
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            when {
-                emPausa -> BotaoLaranja("RETOMAR", Icons.Filled.PlayArrow, Modifier.weight(1f), altura = 54.dp) { viewModel.alternarPausa() }
-                voltando -> BotaoLaranja("ENTREGUEI O CARRINHO", null, Modifier.weight(1f), altura = 54.dp) { viewModel.encerrarRota(true) }
-                else -> BotaoLaranja(if (ex.porRua) "TERMINEI ESTA RUA" else "TERMINEI O LADO", null, Modifier.weight(1f), altura = 54.dp) { viewModel.concluirPassada(false) }
+
+        if (voltando) {
+            BotaoLaranja("ENTREGUEI O CARRINHO", Icons.Filled.Check, altura = 58.dp) { viewModel.encerrarRota(true) }
+        } else {
+            BotaoLaranja(if (ex.porRua) "TERMINEI ESTA RUA" else "TERMINEI ESTE LADO", Icons.Filled.Check, altura = 58.dp) { viewModel.concluirPassada(false) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!voltando) {
+                BotaoContorno("Pular rua", Icons.Filled.SkipNext, Modifier.weight(1f), cor = RV.LaranjaClaro, altura = 46.dp) { dialogoPular = true }
             }
-            if (!voltando && !emPausa) BotaoQuadrado(Icons.Filled.SkipNext, "Pular", RV.LaranjaClaro) { dialogoPular = true }
-            BotaoQuadrado(Icons.Filled.MoreHoriz, "Mais", RV.Branco) { dialogoMais = true }
+            BotaoContorno(if (emPausa) "Retomar" else "Pausa", if (emPausa) Icons.Filled.PlayArrow else Icons.Filled.Pause, Modifier.weight(1f), altura = 46.dp) {
+                if (emPausa) viewModel.alternarPausa() else modalPausa = true
+            }
+            BotaoContorno("Mais", Icons.Filled.MoreHoriz, Modifier.width(92.dp), altura = 46.dp) { dialogoMais = true }
         }
     }
 
@@ -702,12 +693,6 @@ private fun PainelExecucao(viewModel: RotaVarredorViewModel, s: SetorEntity, bus
             title = { Text("Mais opções", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!emPausa) {
-                        BotaoContorno("Pausa (descanso, almoço…)", Icons.Filled.Pause, Modifier.fillMaxWidth()) {
-                            dialogoMais = false
-                            modalPausa = true
-                        }
-                    }
                     if (foraHoje.isNotEmpty()) {
                         BotaoContorno("Trazer de volta as ${foraHoje.size} puladas", Icons.Filled.Undo, Modifier.fillMaxWidth(), cor = RV.LaranjaClaro) {
                             dialogoMais = false
