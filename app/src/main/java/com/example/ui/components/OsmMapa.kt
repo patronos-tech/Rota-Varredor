@@ -108,7 +108,7 @@ private class EstadoMapa {
     var centrar = 0
     var voce: Marker? = null
     var circulo: org.osmdroid.views.overlay.Polygon? = null
-    var estilo: String = 
+    var estilo: String = ""
     val setas = mutableListOf<Pair<Marker, Float>>()
 }
 
