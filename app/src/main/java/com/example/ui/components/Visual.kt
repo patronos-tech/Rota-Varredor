@@ -87,12 +87,12 @@ fun NavRV(abas: List<AbaRV>, atual: Int, onEscolher: (Int) -> Unit) {
             .fillMaxWidth()
             .background(RV.Fundo)
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 6.dp)
     ) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(68.dp)
+                .height(58.dp)
                 .shadow(12.dp, RoundedCornerShape(24.dp))
                 .background(RV.FundoEscuro, RoundedCornerShape(24.dp))
                 .padding(horizontal = 8.dp),
@@ -106,7 +106,7 @@ fun NavRV(abas: List<AbaRV>, atual: Int, onEscolher: (Int) -> Unit) {
                         .clip(RoundedCornerShape(16.dp))
                         .background(if (sel) RV.Laranja else Color.Transparent)
                         .clickable { onEscolher(i) }
-                        .padding(horizontal = if (sel) 16.dp else 12.dp, vertical = if (sel) 11.dp else 7.dp)
+                        .padding(horizontal = if (sel) 16.dp else 12.dp, vertical = if (sel) 9.dp else 5.dp)
                         .animateContentSize()
                 ) {
                     if (sel) {

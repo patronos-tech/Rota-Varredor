@@ -63,7 +63,8 @@ fun HomeScreen(viewModel: RotaVarredorViewModel) {
             aba == 2 -> "Histórico" to "Seus dias de varrição"
             else -> "Rota Varredor" to (s?.let { it.codigo + (if (it.subprefeitura.isNotBlank()) " · ${it.subprefeitura}" else "") } ?: "Carregando…")
         }
-        if (execucao == null) TopoRV(titulo, sub) {
+        // Na aba Varrição o mapa vai até o topo (sem cabeçalho): sobra mais espaço para ver as ruas
+        if (execucao == null && aba != 0) TopoRV(titulo, sub) {
             when {
                 simulador -> SeloRV("MODO TESTE", RV.Branco, RV.VerdeTexto)
                 execucao != null -> SeloRV("AO VIVO", RV.Laranja, RV.Branco, ponto = when (aviso.status) {
@@ -88,7 +89,7 @@ fun HomeScreen(viewModel: RotaVarredorViewModel) {
                 Modifier
                     .fillMaxWidth()
                     .background(RV.Laranja)
-                    .then(if (execucao != null) Modifier.statusBarsPadding() else Modifier)
+                    .then(if (execucao != null || aba == 0) Modifier.statusBarsPadding() else Modifier)
                     .clickable { pedirPermissao.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically

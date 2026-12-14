@@ -72,6 +72,7 @@ fun ExecutionScreen(
     val aviso by viewModel.aviso.collectAsState()
     val emPausa by viewModel.emPausa.collectAsState()
     val simulador by viewModel.modoSimulador.collectAsState()
+    val estiloMapa by viewModel.estiloMapa.collectAsState()
 
     var seguir by remember { mutableStateOf(true) }
     var enquadrar by remember { mutableIntStateOf(0) }
@@ -125,8 +126,14 @@ fun ExecutionScreen(
         seguir = emRota && seguir, enquadrar = enquadrar + trechos.size * 1000,
         rumoVoce = bussola, girar = girar, proxima = proxima,
         zoomMais = zoomMais, zoomMenos = zoomMenos, centrar = centrar,
-        foraHoje = foraHoje
+        foraHoje = foraHoje,
+        atualId = atual?.second?.id,
+        estilo = estiloMapa
     )
+    // Contagem para a legenda do mapa
+    val nFeitas = trechos.count { it.ladosPendentes() == 0 }
+    val nPuladas = trechos.count { it.ladosPendentes() > 0 && it.id in foraHoje }
+    val nFaltam = trechos.size - nFeitas - nPuladas
 
     val alturaMaxPainel = (LocalConfiguration.current.screenHeightDp * 0.55f).dp
 
@@ -143,7 +150,7 @@ fun ExecutionScreen(
                 Modifier
                     .align(Alignment.TopStart)
                     .fillMaxWidth()
-                    .then(if (emRota) Modifier.statusBarsPadding() else Modifier)
+                    .statusBarsPadding()
                     .padding(start = 10.dp, end = 74.dp, top = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -157,12 +164,13 @@ fun ExecutionScreen(
                     modo == ModoMapa.DEVOLUCAO -> PilulaMapa("Toque onde você ENTREGA o carrinho", Icons.Filled.ShoppingCart)
                 }
                 if (modo == ModoMapa.VER) OndeEstou(onde, pos)
+                if (simulador) PilulaMapa("MODO TESTE", null)
             }
             // Botões do mapa, grandes, do lado direito
             Column(
                 Modifier
                     .align(Alignment.TopEnd)
-                    .then(if (emRota) Modifier.statusBarsPadding() else Modifier)
+                    .statusBarsPadding()
                     .padding(top = 10.dp, end = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -178,15 +186,19 @@ fun ExecutionScreen(
                     enquadrar++
                 }
             }
-            if (simulador && emRota) {
-                Row(Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = 30.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PilulaMapa("Ao começo", null) { viewModel.simularIrAoComeco() }
-                    PilulaMapa("Andar ⅓", null) { viewModel.simularAvancar() }
-                    PilulaMapa("Sair", null) { viewModel.simularDesvio() }
+            Column(Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (simulador && emRota) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PilulaMapa("Ao começo", null) { viewModel.simularIrAoComeco() }
+                        PilulaMapa("Andar ⅓", null) { viewModel.simularAvancar() }
+                        PilulaMapa("Sair", null) { viewModel.simularDesvio() }
+                    }
                 }
+                // Legenda: o que falta e o que já foi feito, de relance
+                if (trechos.isNotEmpty() && modo == ModoMapa.VER) LegendaMapa(nFaltam, nFeitas, nPuladas)
             }
             Text(
-                "© OpenStreetMap", fontSize = 9.sp, color = Color(0xFF334155),
+                if (estiloMapa == "osm") "© OpenStreetMap" else "© OpenStreetMap © CARTO", fontSize = 9.sp, color = Color(0xFF334155),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(bottom = 24.dp, end = 6.dp)
@@ -207,14 +219,14 @@ fun ExecutionScreen(
             if (emRota && s != null) {
                 PainelExecucao(viewModel, s, bussola) { folhaAberta = it }
             } else {
-                Box(Modifier.fillMaxWidth().padding(top = 10.dp), contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(width = 44.dp, height = 5.dp).background(Color(0x4DFFFFFF), RoundedCornerShape(50)))
+                Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(width = 40.dp, height = 4.dp).background(Color(0x4DFFFFFF), RoundedCornerShape(50)))
                 }
                 Column(
                     Modifier
                         .verticalScroll(rememberScrollState())
-                        .padding(start = 18.dp, end = 18.dp, top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(start = 16.dp, end = 16.dp, top = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     when {
                         modo == ModoMapa.MONTAR -> PainelMontagem(viewModel, trechos.size)
@@ -238,7 +250,7 @@ fun ExecutionScreen(
 
     folhaAberta?.let { FolhaDialog(it) { folhaAberta = null } }
 
-    // Rua tocada no mapa: pular ou trazer de volta
+    // Rua tocada no mapa: terminei, pular ou trazer de volta
     ruaTocada?.let { (t, _) ->
         val fora = t.id in foraHoje
         val feita = t.ladosPendentes() == 0
@@ -247,20 +259,24 @@ fun ExecutionScreen(
             title = { Text(t.nomeRua, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        metrosTexto(Geo.comprimento(t.pontos())) + " · " + when {
-                            feita -> "já varrida hoje"
-                            fora -> "pulada hoje"
-                            else -> "falta varrer"
-                        },
-                        color = RV.TextoSuave, fontSize = 14.sp
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(12.dp).background(Color(if (feita) 0xFF16A34A else if (fora) 0xFF94A3B8 else 0xFFF97316), RoundedCornerShape(50)))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            when {
+                                feita -> "Já varrida hoje"
+                                fora -> "Pulada hoje"
+                                else -> "Falta varrer"
+                            } + " · " + metrosTexto(Geo.comprimento(t.pontos())),
+                            color = RV.TextoSuave, fontSize = 14.sp
+                        )
+                    }
                     when {
-                        feita -> BotaoContorno("Ainda falta (desmarcar)", Icons.Filled.Undo, Modifier.fillMaxWidth(), altura = 50.dp) { viewModel.marcarFeita(t, false) }
-                        fora -> BotaoLaranja("VOLTAR A FAZER ESTA RUA", Icons.Filled.Undo, altura = 54.dp) { viewModel.foraDeHoje(t, false) }
+                        feita -> BotaoContorno("Ainda falta (desmarcar)", Icons.Filled.Undo, Modifier.fillMaxWidth(), altura = 52.dp) { viewModel.marcarFeita(t, false) }
+                        fora -> BotaoLaranja("VOLTAR A FAZER ESTA RUA", Icons.Filled.Undo, altura = 56.dp) { viewModel.foraDeHoje(t, false) }
                         else -> {
-                            BotaoLaranja("RUA FINALIZADA", Icons.Filled.Check, altura = 56.dp) { viewModel.finalizarRua(t) }
-                            BotaoContorno("Pular esta rua hoje", Icons.Filled.SkipNext, Modifier.fillMaxWidth(), cor = RV.LaranjaClaro, altura = 50.dp) { viewModel.foraDeHoje(t, true) }
+                            BotaoVerde("TERMINEI ESTA RUA", Icons.Filled.Check) { viewModel.finalizarRua(t) }
+                            BotaoContorno("Pular esta rua hoje", Icons.Filled.SkipNext, Modifier.fillMaxWidth(), cor = RV.LaranjaClaro, altura = 52.dp) { viewModel.foraDeHoje(t, true) }
                         }
                     }
                 }
@@ -299,6 +315,55 @@ private fun encaixarNaRua(pos: PontoGps?, destaque: List<Ponto>?, trechos: List<
     val melhor = trechos.map { Geo.projetar(p, it.pontos()) }.minByOrNull { it.distancia }
     if (melhor != null && melhor.distancia <= minOf(limite, 10.0)) return pos.copy(lat = melhor.ponto.lat, lon = melhor.ponto.lon)
     return pos
+}
+
+/** Botão verde grande (terminei a rua). */
+@Composable
+private fun BotaoVerde(texto: String, icone: ImageVector, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .shadow(6.dp, RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .background(Brush.horizontalGradient(listOf(Color(0xFF15803D), Color(0xFF22C55E))))
+            .clickable(onClick = onClick),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icone, contentDescription = null, tint = RV.Branco, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(texto, color = RV.Branco, fontWeight = FontWeight.Bold, fontSize = 16.sp, letterSpacing = 0.3.sp)
+    }
+}
+
+/** Legenda do mapa com a contagem: laranja = falta, verde = feita, cinza = pulada. */
+@Composable
+private fun LegendaMapa(faltam: Int, feitas: Int, puladas: Int) {
+    Row(
+        Modifier
+            .shadow(6.dp, RoundedCornerShape(14.dp))
+            .background(RV.Branco, RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ItemLegenda(Color(0xFFF97316), "Falta $faltam")
+        Spacer(Modifier.width(12.dp))
+        ItemLegenda(Color(0xFF16A34A), "Feita $feitas")
+        if (puladas > 0) {
+            Spacer(Modifier.width(12.dp))
+            ItemLegenda(Color(0xFF94A3B8), "Pulada $puladas")
+        }
+    }
+}
+
+@Composable
+private fun ItemLegenda(cor: Color, texto: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(width = 18.dp, height = 6.dp).background(cor, RoundedCornerShape(50)))
+        Spacer(Modifier.width(6.dp))
+        Text(texto, color = RV.VerdeTexto, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+    }
 }
 
 /** Botão redondo branco por cima do mapa (grande, para usar de luva). */
@@ -410,49 +475,69 @@ private fun PainelPlano(viewModel: RotaVarredorViewModel, s: SetorEntity, plano:
         else -> turnoTexto(turno)
     }
 
+    var detalhes by remember { mutableStateOf(false) }
+    val fimPrevisto = remember(plano?.minutos, turno) {
+        plano?.let { p ->
+            // Se hoje é dia do setor e ainda não passou do início do turno, conta a partir do início do turno
+            val agora = System.currentTimeMillis()
+            val cal = java.util.Calendar.getInstance().apply {
+                set(java.util.Calendar.HOUR_OF_DAY, turno.first / 60); set(java.util.Calendar.MINUTE, turno.first % 60)
+                set(java.util.Calendar.SECOND, 0)
+            }
+            maxOf(agora, if (dias.contains(hoje)) cal.timeInMillis else agora) + p.minutos * 60_000L
+        }
+    }
+
+    // Resumo numa linha + botão grande. O resto fica em "Detalhes" (o mapa precisa de espaço)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Rota do dia", color = RV.Branco, fontWeight = FontWeight.Bold, fontSize = 22.sp, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+            Text("Rota de hoje · ${s.codigo.takeLast(4)}", color = RV.Branco, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1)
+            Text(
+                when {
+                    plano == null -> "Calculando a melhor ordem…"
+                    else -> "${plano.passadas.map { it.trechoId }.distinct().size} ruas · ~${minutosTexto(plano.minutos.toLong())}" +
+                        (fimPrevisto?.let { " · termina ~${horaTexto(it)}" } ?: "") +
+                        (if (foraHoje.isNotEmpty()) " · ${foraHoje.size} pulada${if (foraHoje.size > 1) "s" else ""}" else "")
+                },
+                color = RV.TextoSuave, fontSize = 12.5.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.width(8.dp))
         SeloRV(selo)
     }
-    if (plano == null) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 3.dp, color = RV.Laranja)
-            Spacer(Modifier.width(10.dp))
-            Text("Calculando a melhor ordem…", color = RV.TextoSuave)
-        }
-    } else {
-        val ruas = trechos.map { it.nomeRua }.distinct().size
-        val metrosRua = trechos.sumOf { Geo.comprimento(it.pontos()) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            NumeroRV(metrosTexto(metrosRua), "de rua · $ruas ruas", Icons.Filled.Straighten, Modifier.weight(1f))
-            if (porRua) NumeroRV("${plano.passadas.size}", "para fazer hoje", Icons.Filled.FormatListNumbered, Modifier.weight(1f))
-            else NumeroRV("${plano.passadas.size}", "lados de sarjeta", Icons.Filled.SwapHoriz, Modifier.weight(1f))
-            NumeroRV("~" + minutosTexto(plano.minutos.toLong()), if (porRua) "2 lados juntos" else "trabalho sozinho", Icons.Filled.Schedule, Modifier.weight(1f))
-        }
-        Text("Começa pelas ruas mais perto do carrinho. Para pular uma rua, toque nela no mapa.", color = RV.TextoSuave, fontSize = 12.5.sp, lineHeight = 16.sp)
-        if (foraHoje.isNotEmpty()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SeloRV("${foraHoje.size} PULADA${if (foraHoje.size > 1) "S" else ""} HOJE", RV.LaranjaFundo, RV.LaranjaClaro)
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = { viewModel.trazerTodasDeVolta() }) { Text("Trazer de volta", color = RV.Branco, fontWeight = FontWeight.SemiBold) }
+    if (!s.carrinhoConfirmado) {
+        BotaoContorno(
+            if (posicao != null) "Confirmar o carrinho: estou nele" else "Esperando o GPS para o carrinho…", Icons.Filled.ShoppingCart,
+            Modifier.fillMaxWidth(), cor = RV.LaranjaClaro, altura = 44.dp, enabled = posicao != null
+        ) { viewModel.carrinhoAqui() }
+    }
+    BotaoLaranja(if (calculando) "CALCULANDO…" else "COMEÇAR VARRIÇÃO", Icons.Filled.PlayArrow, altura = 56.dp, enabled = !calculando && plano != null) { viewModel.iniciarRota() }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { detalhes = !detalhes }.padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(if (detalhes) "Menos detalhes" else "Detalhes, voz e folha", color = RV.TextoSuave, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Icon(if (detalhes) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp, contentDescription = null, tint = RV.TextoSuave, modifier = Modifier.size(20.dp))
+    }
+    if (detalhes) {
+        if (plano != null) {
+            val ruas = trechos.map { it.nomeRua }.distinct().size
+            val metrosRua = trechos.sumOf { Geo.comprimento(it.pontos()) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NumeroRV(metrosTexto(metrosRua), "de rua · $ruas ruas", Icons.Filled.Straighten, Modifier.weight(1f))
+                NumeroRV("~" + minutosTexto(plano.minutos.toLong()), if (porRua) "2 lados juntos" else "trabalho sozinho", Icons.Filled.Schedule, Modifier.weight(1f))
             }
         }
-    }
-    if (!s.carrinhoConfirmado) {
-        CartaoRV(padding = 12.dp) {
-            TituloCartao(Icons.Filled.ShoppingCart, "Confirme o ponto do carrinho", "Ainda está pelo endereço. Quando estiver nele, toque aqui.")
-            Spacer(Modifier.height(10.dp))
-            BotaoContorno(
-                if (posicao != null) "Estou no carrinho agora" else "Esperando o GPS…", Icons.Filled.MyLocation,
-                Modifier.fillMaxWidth(), cor = RV.LaranjaClaro, enabled = posicao != null
-            ) { viewModel.carrinhoAqui() }
+        Text("Começa pelas ruas mais perto do carrinho. Toque numa rua no mapa para marcar que terminou ou para pular.", color = RV.TextoSuave, fontSize = 12.5.sp, lineHeight = 16.sp)
+        if (foraHoje.isNotEmpty()) {
+            BotaoContorno("Trazer de volta as ${foraHoje.size} puladas", Icons.Filled.Undo, Modifier.fillMaxWidth(), cor = RV.LaranjaClaro, altura = 44.dp) { viewModel.trazerTodasDeVolta() }
         }
-    }
-    BotaoLaranja(if (calculando) "CALCULANDO…" else "COMEÇAR VARRIÇÃO", Icons.Filled.PlayArrow, enabled = !calculando && plano != null) { viewModel.iniciarRota() }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        BotaoContorno(if (voz) "Voz ligada" else "Voz desligada", if (voz) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff, Modifier.weight(1f)) { viewModel.alternarVoz(!voz) }
-        folhasDoSetor(s.folhas).firstOrNull()?.let { f ->
-            BotaoContorno("Ver a folha", Icons.Filled.Description, Modifier.weight(1f)) { abrirFolha(f) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            BotaoContorno(if (voz) "Voz ligada" else "Voz desligada", if (voz) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff, Modifier.weight(1f), altura = 44.dp) { viewModel.alternarVoz(!voz) }
+            folhasDoSetor(s.folhas).firstOrNull()?.let { f ->
+                BotaoContorno("Ver a folha", Icons.Filled.Description, Modifier.weight(1f), altura = 44.dp) { abrirFolha(f) }
+            }
         }
     }
 }
@@ -677,7 +762,7 @@ private fun PainelExecucao(viewModel: RotaVarredorViewModel, s: SetorEntity, bus
         if (voltando) {
             BotaoLaranja("ENTREGUEI O CARRINHO", Icons.Filled.Check, altura = 58.dp) { viewModel.encerrarRota(true) }
         } else {
-            BotaoLaranja(if (ex.porRua) "RUA FINALIZADA" else "LADO FINALIZADO", Icons.Filled.Check, altura = 58.dp) { viewModel.concluirPassada(false) }
+            BotaoLaranja(if (ex.porRua) "TERMINEI ESTA RUA" else "TERMINEI ESTE LADO", Icons.Filled.Check, altura = 58.dp) { viewModel.concluirPassada(false) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!voltando) {

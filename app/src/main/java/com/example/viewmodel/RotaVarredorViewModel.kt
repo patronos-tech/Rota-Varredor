@@ -189,6 +189,16 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         avisar(if (ids.isEmpty()) "Ordem automática." else "Ordem salva: ${ids.distinct().size} ruas.")
     }
 
+    /** Estilo do mapa: "limpo" (claro e nítido) ou "osm" (OpenStreetMap padrão, se o limpo não carregar). */
+    private val _estiloMapa = MutableStateFlow(prefs.getString("estilo_mapa", "limpo") ?: "limpo")
+    val estiloMapa: StateFlow<String> = _estiloMapa.asStateFlow()
+
+    fun alternarMapaLimpo(limpo: Boolean) {
+        val v = if (limpo) "limpo" else "osm"
+        _estiloMapa.value = v
+        prefs.edit().putString("estilo_mapa", v).apply()
+    }
+
     fun alternarPorRua(v: Boolean) {
         if (_execucao.value != null) return avisar("Encerre a varrição antes.")
         _porRua.value = v

@@ -65,8 +65,35 @@ data class DadosMapa(
     val zoomMenos: Int = 0,
     val centrar: Int = 0,
     /** Ruas puladas hoje (aparecem cinza, tracejadas) */
-    val foraHoje: Set<String> = emptySet()
+    val foraHoje: Set<String> = emptySet(),
+    /** Rua que está sendo varrida agora */
+    val atualId: String? = null,
+    /** "limpo" (mapa claro e nítido, CARTO) ou "osm" (OpenStreetMap padrão) */
+    val estilo: String = "limpo"
 )
+
+/* Cores do mapa: dá para ver de relance o que falta e o que já foi feito */
+private val COR_FALTA = 0xFFF97316.toInt()        // laranja: falta varrer
+private val COR_FALTA_ESCURA = 0xFFEA580C.toInt()
+private val COR_FEITA = 0xFF16A34A.toInt()        // verde: já varrida
+private val COR_ATUAL_BORDA = 0xFF7C2D12.toInt()  // borda marrom da rua de agora
+private val COR_PULADA = 0xFF94A3B8.toInt()       // cinza: pulada hoje
+private val COR_CAMINHO = 0xFF1D4ED8.toInt()      // azul: caminho até a próxima rua
+private val COR_CARRINHO = 0xFF0E5A3C.toInt()
+
+/** Mapa claro e nítido (imagens em alta resolução), bom para ver as ruas coloridas por cima. */
+private val MAPA_LIMPO = org.osmdroid.tileprovider.tilesource.XYTileSource(
+    "CartoVoyager2x", 0, 20, 256, "@2x.png",
+    arrayOf(
+        "https://a.basemaps.cartocdn.com/rastertiles/voyager/",
+        "https://b.basemaps.cartocdn.com/rastertiles/voyager/",
+        "https://c.basemaps.cartocdn.com/rastertiles/voyager/",
+        "https://d.basemaps.cartocdn.com/rastertiles/voyager/"
+    ),
+    "© OpenStreetMap © CARTO"
+)
+
+private fun fonteDoMapa(estilo: String) = if (estilo == "osm") TileSourceFactory.MAPNIK else MAPA_LIMPO
 
 private fun gp(p: Ponto) = GeoPoint(p.lat, p.lon)
 
@@ -81,6 +108,7 @@ private class EstadoMapa {
     var centrar = 0
     var voce: Marker? = null
     var circulo: org.osmdroid.views.overlay.Polygon? = null
+    var estilo: String = 
     val setas = mutableListOf<Pair<Marker, Float>>()
 }
 
@@ -100,11 +128,11 @@ fun OsmMapa(
 
     val mapView = remember {
         MapView(context).apply {
-            setTileSource(TileSourceFactory.MAPNIK)
+            setTileSource(fonteDoMapa(dados.estilo))
             setMultiTouchControls(true)
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
             minZoomLevel = 5.0
-            maxZoomLevel = 20.0
+            maxZoomLevel = 21.0
             controller.setZoom(16.0)
             isTilesScaledToDpi = true
             setOnTouchListener { _, ev ->
@@ -152,6 +180,11 @@ private fun desenhar(mv: MapView, d: DadosMapa, eventos: MapEventsOverlay, estad
     val ctx = mv.context
     val dens = ctx.resources.displayMetrics.density
 
+    if (d.estilo != estado.estilo) {
+        if (estado.estilo.isNotEmpty()) mv.setTileSource(fonteDoMapa(d.estilo))
+        estado.estilo = d.estilo
+    }
+
     // Giro do mapa: para onde a pessoa olha fica para cima
     val giro = if (d.girar && d.rumoVoce != null) -d.rumoVoce else 0f
     if (Math.abs(giro - estado.giro) >= 2f || (giro == 0f && estado.giro != 0f)) {
@@ -162,7 +195,7 @@ private fun desenhar(mv: MapView, d: DadosMapa, eventos: MapEventsOverlay, estad
 
     val chave = listOf(
         d.trechos.map { it.id to it.ladosFeitos }, d.trechos.map { it.geometriaJson.length }, d.ordem, d.destaque, d.guia,
-        d.montagem, d.modo, d.carrinho, d.devolucao, d.proxima, d.enquadrar, d.setor?.id, d.foraHoje
+        d.montagem, d.modo, d.carrinho, d.devolucao, d.enquadrar, d.setor?.id, d.foraHoje, d.atualId
     ).hashCode()
     if (chave != estado.chaveDesenho || estado.voce == null) {
         estado.chaveDesenho = chave
@@ -206,14 +239,14 @@ private fun comandos(mv: MapView, d: DadosMapa, estado: EstadoMapa) {
     if (d.centrar != estado.centrar) {
         estado.centrar = d.centrar
         if (pos != null) {
-            if (mv.zoomLevelDouble < 18.0) mv.controller.setZoom(18.5)
+            if (mv.zoomLevelDouble < 17.0) mv.controller.setZoom(17.5)
             mv.controller.animateTo(GeoPoint(pos.lat, pos.lon))
         }
     }
     // Seguir a pessoa durante a varrição
     if (d.seguir && pos != null && pos != estado.ultimaSeguida) {
         estado.ultimaSeguida = pos
-        if (mv.zoomLevelDouble < 17.5) mv.controller.setZoom(18.5)
+        if (mv.zoomLevelDouble < 16.5) mv.controller.setZoom(17.5)
         mv.controller.animateTo(GeoPoint(pos.lat, pos.lon))
     }
 }
@@ -243,34 +276,46 @@ private fun redesenhar(mv: MapView, d: DadosMapa, eventos: MapEventsOverlay, est
     }
 
     val emRota = d.destaque != null
-    // Trechos do setor
-    d.trechos.forEach { t ->
+    // Ruas do setor. Ordem de desenho: feitas embaixo, as que faltam por cima (nos cruzamentos aparece o que falta)
+    val ordenadas = d.trechos.sortedBy { if (it.ladosPendentes() == 0) 0 else 1 }
+    val marcas = mutableListOf<Marker>()
+    ordenadas.forEach { t ->
+        if (t.id == d.atualId) return@forEach
         val pts = t.pontos()
         val feito = t.ladosPendentes() == 0
         val parcial = !feito && t.ladosFeitos != 0
-        if (t.id in d.foraHoje && !feito) {
-            mv.overlays.add(linha(pts, 0xCCFFFFFF.toInt(), 7f))
-            mv.overlays.add(linha(pts, 0xFF94A3B8.toInt(), 4f, tracejada = true))
-            return@forEach
-        }
-        mv.overlays.add(linha(pts, 0xFFFFFFFF.toInt(), 9f))
-        val cor = when {
-            feito -> 0xFF22C55E.toInt()
-            else -> 0xFF0E5A3C.toInt()
-        }
-        mv.overlays.add(linha(pts, cor, 5f, parcial))
-        val n = d.ordem[t.id]
-        if (n != null && !emRota) {
-            mv.overlays.add(marcador(Geo.pontoNoAvanco(pts, Geo.comprimento(pts) / 2), icone(ctx, n.toString(), if (feito) 0xFF16A34A.toInt() else 0xFF0E5A3C.toInt(), 13)))
+        val meio = Geo.pontoNoAvanco(pts, Geo.comprimento(pts) / 2)
+        when {
+            feito -> {
+                mv.overlays.add(linha(pts, 0xFFFFFFFF.toInt(), 10f))
+                mv.overlays.add(linha(pts, COR_FEITA, 6.5f))
+                marcas.add(marcador(meio, icone(ctx, "✓", COR_FEITA, 9)))
+            }
+            t.id in d.foraHoje -> {
+                mv.overlays.add(linha(pts, 0xCCFFFFFF.toInt(), 8f))
+                mv.overlays.add(linha(pts, COR_PULADA, 4.5f, tracejada = true))
+            }
+            else -> {
+                mv.overlays.add(linha(pts, 0xFFFFFFFF.toInt(), 11.5f))
+                mv.overlays.add(linha(pts, COR_FALTA, 7.5f))
+                // Lado a lado: metade feita aparece com um fio verde no meio
+                if (parcial) mv.overlays.add(linha(pts, COR_FEITA, 2.5f))
+                val n = d.ordem[t.id]
+                if (n != null && !emRota) marcas.add(marcador(meio, icone(ctx, n.toString(), COR_FALTA_ESCURA, 11)))
+            }
         }
     }
+    marcas.forEach { mv.overlays.add(it) }
 
-    // Lado que está sendo varrido agora, com setas mostrando o sentido
+    // Rua de agora: mais grossa, com borda escura e setas brancas mostrando o sentido
     d.destaque?.let { pts ->
-        mv.overlays.add(linha(pts, 0xFFFFFFFF.toInt(), 13f))
-        mv.overlays.add(linha(pts, 0xFFF97316.toInt(), 9f))
+        mv.overlays.add(linha(pts, 0xFFFFFFFF.toInt(), 18f))
+        mv.overlays.add(linha(pts, COR_ATUAL_BORDA, 14f))
+        mv.overlays.add(linha(pts, COR_FALTA, 9.5f))
         val total = Geo.comprimento(pts)
-        listOf(0.2, 0.5, 0.8).forEach { f ->
+        val qtd = (total / 70).toInt().coerceIn(2, 6)
+        (1..qtd).forEach { k ->
+            val f = k / (qtd + 1.0)
             val p = Geo.pontoNoAvanco(pts, total * f)
             val r = Geo.rumoNoAvanco(pts, total * f).toFloat()
             val m = marcador(p, seta(ctx, r + estado.giro))
@@ -278,10 +323,11 @@ private fun redesenhar(mv: MapView, d: DadosMapa, eventos: MapEventsOverlay, est
             mv.overlays.add(m)
         }
     }
-    // Próxima rua: tracejada em laranja claro
-    d.proxima?.let { mv.overlays.add(linha(it, 0xCCFDBA74.toInt(), 6f, tracejada = true)) }
-    // Caminho até o começo do próximo lado / até o carrinho
-    d.guia?.let { mv.overlays.add(linha(it, 0xFF0E5A3C.toInt(), 4f, tracejada = true)) }
+    // Caminho até o começo da próxima rua / até o carrinho
+    d.guia?.let {
+        mv.overlays.add(linha(it, 0xFFFFFFFF.toInt(), 7f, tracejada = true))
+        mv.overlays.add(linha(it, COR_CAMINHO, 4f, tracejada = true))
+    }
 
     // Montagem de trecho
     if (d.modo == ModoMapa.MONTAR) {
@@ -292,9 +338,9 @@ private fun redesenhar(mv: MapView, d: DadosMapa, eventos: MapEventsOverlay, est
     }
 
     // Carrinho
-    d.carrinho?.let { mv.overlays.add(marcador(it, icone(ctx, "C", 0xFFEA580C.toInt(), 17))) }
+    d.carrinho?.let { mv.overlays.add(marcador(it, icone(ctx, "C", COR_CARRINHO, 16))) }
     if (d.devolucao != null && d.carrinho != null && Geo.dist(d.devolucao, d.carrinho) > 5) {
-        mv.overlays.add(marcador(d.devolucao, icone(ctx, "E", 0xFF0E5A3C.toInt(), 17)))
+        mv.overlays.add(marcador(d.devolucao, icone(ctx, "E", COR_CARRINHO, 16)))
     }
 
     // Você (posição e ícone são atualizados sem redesenhar o resto)
@@ -383,7 +429,7 @@ private fun seta(ctx: Context, grausBrutos: Float): BitmapDrawable {
     val chave = "seta|${(graus / 5).toInt()}"
     return cacheIcones.getOrPut(chave) {
         val dens = ctx.resources.displayMetrics.density
-        val tam = (28 * dens).toInt()
+        val tam = (24 * dens).toInt()
         val bmp = Bitmap.createBitmap(tam, tam, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.rotate(((graus / 5).toInt() * 5).toFloat(), tam / 2f, tam / 2f)
@@ -395,11 +441,12 @@ private fun seta(ctx: Context, grausBrutos: Float): BitmapDrawable {
             close()
         }
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.style = Paint.Style.FILL
-        p.color = 0xFF0E5A3C.toInt()
-        c.drawPath(path, p)
         p.style = Paint.Style.STROKE
-        p.strokeWidth = 2 * dens
+        p.strokeWidth = 2.5f * dens
+        p.strokeJoin = Paint.Join.ROUND
+        p.color = COR_ATUAL_BORDA
+        c.drawPath(path, p)
+        p.style = Paint.Style.FILL
         p.color = 0xFFFFFFFF.toInt()
         c.drawPath(path, p)
         BitmapDrawable(ctx.resources, bmp)

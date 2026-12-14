@@ -64,6 +64,7 @@ fun SectorDetailScreen(
     val voz by viewModel.vozLigada.collectAsState()
     val turno by viewModel.turno.collectAsState()
     val porRua by viewModel.porRua.collectAsState()
+    val estiloMapa by viewModel.estiloMapa.collectAsState()
     val context = LocalContext.current
 
     var folhaAberta by remember { mutableStateOf<String?>(null) }
@@ -265,6 +266,7 @@ fun SectorDetailScreen(
                     }
                     LinhaChave("Equipe varre os 2 lados juntos", "Terminou a rua, vem a próxima. Desligue se varre um lado de cada vez.", porRua) { viewModel.alternarPorRua(it) }
                     LinhaChave("Instruções por voz", "Fala a próxima rua e os avisos.", voz) { viewModel.alternarVoz(it) }
+                    LinhaChave("Mapa limpo e nítido", "Desligue se o mapa ficar em branco (volta para o OpenStreetMap comum).", estiloMapa == "limpo") { viewModel.alternarMapaLimpo(it) }
                     LinhaChave("Concluir lado sozinho", "Pelo GPS, ao chegar no fim da rua.", auto) { viewModel.alternarConcluirSozinho(it) }
                     LinhaChave("Modo teste", "Para treinar sem sair de casa. Deixe desligado na rua.", simulador) { viewModel.alternarModoSimulador(it) }
 
@@ -507,7 +509,7 @@ fun TrechoItemCard(trecho: TrechoEntity, ordem: Int?, onFinalizar: ((Boolean) ->
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(Icons.Filled.Check, contentDescription = if (feito) "Desmarcar" else "Rua finalizada", tint = if (feito) RV.Branco else RV.LaranjaClaro, modifier = Modifier.size(20.dp))
-                    Text(if (feito) "Feita" else "Finalizar", color = if (feito) RV.Branco else RV.LaranjaClaro, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (feito) "Feita" else "Terminei", color = if (feito) RV.Branco else RV.LaranjaClaro, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
