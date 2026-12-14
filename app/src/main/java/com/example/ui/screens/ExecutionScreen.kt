@@ -73,6 +73,7 @@ fun ExecutionScreen(
     val emPausa by viewModel.emPausa.collectAsState()
     val simulador by viewModel.modoSimulador.collectAsState()
     val estiloMapa by viewModel.estiloMapa.collectAsState()
+    val cobertura by viewModel.cobertura.collectAsState()
 
     var seguir by remember { mutableStateOf(true) }
     var enquadrar by remember { mutableIntStateOf(0) }
@@ -128,7 +129,8 @@ fun ExecutionScreen(
         zoomMais = zoomMais, zoomMenos = zoomMenos, centrar = centrar,
         foraHoje = foraHoje,
         atualId = atual?.second?.id,
-        estilo = estiloMapa
+        estilo = estiloMapa,
+        cobertura = cobertura
     )
     // Contagem para a legenda do mapa
     val nFeitas = trechos.count { it.ladosPendentes() == 0 }
@@ -467,6 +469,7 @@ private fun PainelPlano(viewModel: RotaVarredorViewModel, s: SetorEntity, plano:
     val turno by viewModel.turno.collectAsState()
     val porRua by viewModel.porRua.collectAsState()
     val foraHoje by viewModel.foraHoje.collectAsState()
+    val modoLivre by viewModel.modoLivre.collectAsState()
     val dias = diasDoSetor(s)
     val hoje = viewModel.diaDeHoje()
     val selo = when {
@@ -529,7 +532,16 @@ private fun PainelPlano(viewModel: RotaVarredorViewModel, s: SetorEntity, plano:
                 NumeroRV("~" + minutosTexto(plano.minutos.toLong()), if (porRua) "2 lados juntos" else "trabalho sozinho", Icons.Filled.Schedule, Modifier.weight(1f))
             }
         }
-        Text("Começa pelas ruas mais perto do carrinho. Toque numa rua no mapa para marcar que terminou ou para pular.", color = RV.TextoSuave, fontSize = 12.5.sp, lineHeight = 16.sp)
+        Text("Próxima rua:", color = RV.Branco, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            EscolhaLados("Por onde eu ando", modoLivre, Modifier.weight(1f)) { viewModel.alternarModoLivre(true) }
+            EscolhaLados("Ordem do app", !modoLivre, Modifier.weight(1f)) { viewModel.alternarModoLivre(false) }
+        }
+        Text(
+            if (modoLivre) "O GPS vê por onde vocês varrem: a rua só fica verde quando passarem por ela toda, e a próxima é a mais perto no sentido em que vão."
+            else "O app segue a ordem dos números, começando perto do carrinho. A rua só fica verde quando passarem por ela toda.",
+            color = RV.TextoSuave, fontSize = 12.5.sp, lineHeight = 16.sp
+        )
         if (foraHoje.isNotEmpty()) {
             BotaoContorno("Trazer de volta as ${foraHoje.size} puladas", Icons.Filled.Undo, Modifier.fillMaxWidth(), cor = RV.LaranjaClaro, altura = 44.dp) { viewModel.trazerTodasDeVolta() }
         }
@@ -676,6 +688,8 @@ private fun PainelExecucao(viewModel: RotaVarredorViewModel, s: SetorEntity, bus
     val posicao by viewModel.posicaoAtual.collectAsState()
     val voz by viewModel.vozLigada.collectAsState()
     val foraHoje by viewModel.foraHoje.collectAsState()
+    val modoLivre by viewModel.modoLivre.collectAsState()
+    val cobertura by viewModel.cobertura.collectAsState()
 
     var modalOcorrencia by remember { mutableStateOf(false) }
     var modalPausa by remember { mutableStateOf(false) }
@@ -742,7 +756,12 @@ private fun PainelExecucao(viewModel: RotaVarredorViewModel, s: SetorEntity, bus
                     Text(t.nomeRua, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RV.Branco, lineHeight = 23.sp, maxLines = 2)
                     val comp = metrosTexto(Geo.comprimento(t.pontos()))
                     if (ex.porRua || t.lados.coerceIn(1, 2) == 1) {
-                        Text(comp + (proxNome?.let { " · depois: $it" } ?: ""), fontSize = 12.5.sp, color = RV.TextoSuave, maxLines = 1)
+                        val cob = cobertura[t.id]
+                        val pct = if (cob != null && cob.isNotEmpty()) cob.count { it == '1' } * 100 / cob.length else 0
+                        Text(
+                            comp + (if (pct > 0) " · varrido $pct%" else "") + (if (!modoLivre) proxNome?.let { " · depois: $it" } ?: "" else ""),
+                            fontSize = 12.5.sp, color = RV.TextoSuave, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
                     } else {
                         Row {
                             Text("Sarjeta à sua ", fontSize = 12.5.sp, color = RV.TextoSuave)
@@ -798,6 +817,10 @@ private fun PainelExecucao(viewModel: RotaVarredorViewModel, s: SetorEntity, bus
             title = { Text("Mais opções", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BotaoContorno(
+                        if (modoLivre) "Próxima rua: segue por onde eu ando ✓" else "Próxima rua: ordem do app ✓",
+                        Icons.Filled.SwapHoriz, Modifier.fillMaxWidth(), cor = RV.LaranjaClaro
+                    ) { viewModel.alternarModoLivre(!modoLivre) }
                     if (foraHoje.isNotEmpty()) {
                         BotaoContorno("Trazer de volta as ${foraHoje.size} puladas", Icons.Filled.Undo, Modifier.fillMaxWidth(), cor = RV.LaranjaClaro) {
                             dialogoMais = false

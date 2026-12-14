@@ -190,13 +190,183 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
     }
 
     /** Estilo do mapa: "limpo" (claro e nítido) ou "osm" (OpenStreetMap padrão, se o limpo não carregar). */
-    private val _estiloMapa = MutableStateFlow(prefs.getString("estilo_mapa", "limpo") ?: "limpo")
+    private val _estiloMapa = MutableStateFlow(prefs.getString("estilo_mapa2", "osm") ?: "osm")
     val estiloMapa: StateFlow<String> = _estiloMapa.asStateFlow()
 
     fun alternarMapaLimpo(limpo: Boolean) {
         val v = if (limpo) "limpo" else "osm"
         _estiloMapa.value = v
-        prefs.edit().putString("estilo_mapa", v).apply()
+        prefs.edit().putString("estilo_mapa2", v).apply()
+    }
+
+    /**
+     * Ordem livre: o app segue por onde a equipe anda (a próxima rua é a mais perto no sentido em que ela vai).
+     * Desligado: segue a ordem calculada pelo app.
+     */
+    private val _modoLivre = MutableStateFlow(prefs.getBoolean("modo_livre", true))
+    val modoLivre: StateFlow<Boolean> = _modoLivre.asStateFlow()
+
+    fun alternarModoLivre(v: Boolean) {
+        _modoLivre.value = v
+        prefs.edit().putBoolean("modo_livre", v).apply()
+        avisar(if (v) "Ordem livre: o app segue por onde vocês andam." else "Ordem do app.")
+    }
+
+    /* ---------- Cobertura pelo GPS: o pedaço de cada rua por onde a equipe realmente passou varrendo ---------- */
+    private val passoCob = 10.0
+    /** trechoId -> "0011101…" (cada caractere é um pedaço de ~10 m; 1 = passou) */
+    private val _cobertura = MutableStateFlow(carregarCobertura())
+    val cobertura: StateFlow<Map<String, String>> = _cobertura.asStateFlow()
+    private var ultimoSalvarCob = 0L
+    private var ultimaProj: Triple<String, Double, Long>? = null
+    private val rastro = ArrayDeque<Pair<Long, Ponto>>()
+    private val concluidasGps = mutableSetOf<String>()
+    private var trechoSeguido: String? = null
+    private var vezesSeguido = 0
+
+    private fun carregarCobertura(): Map<String, String> = try {
+        if (prefs.getString("cob_dia", "") != hoje()) emptyMap() else {
+            val o = JSONObject(prefs.getString("cob", "{}") ?: "{}")
+            o.keys().asSequence().associateWith { o.getString(it) }
+        }
+    } catch (e: Exception) {
+        emptyMap()
+    }
+
+    private fun salvarCobertura(m: Map<String, String>, forcar: Boolean = false) {
+        _cobertura.value = m
+        val agora = System.currentTimeMillis()
+        if (forcar || agora - ultimoSalvarCob > 15_000) {
+            ultimoSalvarCob = agora
+            val o = JSONObject()
+            m.forEach { (k, v) -> o.put(k, v) }
+            prefs.edit().putString("cob_dia", hoje()).putString("cob", o.toString()).apply()
+        }
+    }
+
+    private fun limparCobertura(ids: Collection<String>? = null) {
+        salvarCobertura(if (ids == null) emptyMap() else _cobertura.value - ids.toSet(), forcar = true)
+        if (ids == null) concluidasGps.clear() else concluidasGps.removeAll(ids.toSet())
+    }
+
+    /**
+     * Velocidade dos últimos ~30 s (m/s), pelo deslocamento de ponta a ponta (o tremido do GPS não conta).
+     * Varrendo: ~0,3 m/s. Andando: ~1,2 m/s. Null se ainda não dá para saber.
+     */
+    private fun velocidadeMedia(): Double? {
+        if (rastro.size < 3) return null
+        val span = (rastro.last().first - rastro.first().first) / 1000.0
+        if (span < 15) return null
+        return Geo.dist(rastro.first().second, rastro.last().second) / span
+    }
+
+    /** Para onde a pessoa está indo (pelo caminho dos últimos ~15 m), em graus. */
+    private fun rumoMovimento(p: Ponto): Double? {
+        for (i in rastro.indices.reversed()) {
+            val q = rastro.elementAt(i).second
+            if (Geo.dist(q, p) >= 15) return Geo.rumo(q, p)
+        }
+        return null
+    }
+
+    private fun difAngulo(a: Double, b: Double): Double {
+        val d = Math.abs(((a - b) % 360 + 360) % 360)
+        return if (d > 180) 360 - d else d
+    }
+
+    /**
+     * Marca o pedaço da rua onde a pessoa está, se ela estiver varrendo (devagar e com GPS bom).
+     * Quando quase toda a rua foi coberta, sem buraco grande, a rua é dada como terminada.
+     * Devolve a rua em que a pessoa está varrendo (ou null).
+     */
+    private fun registrarCobertura(ex: ExecucaoRota, pos: PontoGps, p: Ponto): String? {
+        if (!ex.porRua || emPausa.value) return null
+        val simulado = modoSimulador.value
+        if (!simulado) {
+            if (pos.precisaoMetros > 25f) return null
+            val v = velocidadeMedia() ?: return null         // ainda sem dados suficientes
+            if (v > 0.85) return null                          // andando rápido: indo de um lugar a outro, não varrendo
+        }
+        val tol = pos.precisaoMetros.toDouble().coerceIn(10.0, 18.0)
+        val fora = _foraHoje.value
+        val achado = trechos.value
+            .filter { it.ladosPendentes() > 0 && it.id !in fora && it.id !in concluidasGps }
+            .map { it to Geo.projetar(p, it.pontos()) }
+            .filter { it.second.distancia <= tol }
+            .minByOrNull { it.second.distancia }
+        if (achado == null) {
+            ultimaProj = null
+            return null
+        }
+        val (t, pr) = achado
+        val n = maxOf(1, Math.ceil(pr.total / passoCob).toInt())
+        val passo = pr.total / n
+        val antes = _cobertura.value[t.id]?.takeIf { it.length == n } ?: "0".repeat(n)
+        val arr = antes.toCharArray()
+        val k = (pr.avanco / passo).toInt().coerceIn(0, n - 1)
+        val agora = System.currentTimeMillis()
+        val ant = ultimaProj
+        if (ant != null && ant.first == t.id && (simulado || (agora - ant.third < 45_000 && Math.abs(ant.second - pr.avanco) < 60))) {
+            val k0 = (ant.second / passo).toInt().coerceIn(0, n - 1)
+            for (i in minOf(k0, k)..maxOf(k0, k)) arr[i] = '1'
+        } else {
+            arr[k] = '1'
+        }
+        ultimaProj = Triple(t.id, pr.avanco, agora)
+        val depois = String(arr)
+        if (depois != antes) salvarCobertura(_cobertura.value + (t.id to depois))
+
+        // Terminou de verdade? 85% da rua coberta e nenhum buraco maior que ~25 m
+        val feitos = depois.count { it == '1' }
+        val maiorBuraco = (depois.split('1').maxOfOrNull { it.length } ?: 0) * passo
+        if (_concluirSozinho.value && feitos >= Math.ceil(n * 0.85) && maiorBuraco <= maxOf(25.0, passo * 1.01)) {
+            concluidasGps.add(t.id)
+            salvarCobertura(_cobertura.value + (t.id to "1".repeat(n)), forcar = true)
+            val atualId = passadaAtual(ex)?.second?.id
+            if (t.id == atualId) {
+                concluirPassada(auto = true)
+            } else {
+                vibrar(100, 60, 100)
+                falar("${t.nomeRua} concluída.")
+                viewModelScope.launch {
+                    repository.marcarFeito(t.id, true)
+                    replanejarResto(t.id, "${t.nomeRua}: concluída pelo GPS ✓")
+                }
+            }
+            return null
+        }
+        return t.id
+    }
+
+    /** Ordem livre: escolhe a próxima rua — a mais perto, de preferência no sentido em que a pessoa está indo. */
+    private fun proximaPorDirecao(plano: List<Passada>, indice: Int, p: Ponto?): List<Passada> {
+        if (p == null || indice >= plano.size - 1) return plano
+        val resto = plano.drop(indice)
+        val h = rumoMovimento(p)
+        val mapa = trechos.value.associateBy { it.id }
+        var melhor = -1
+        var melhorDir = 0
+        var melhorNota = Double.MAX_VALUE
+        resto.forEachIndexed { i, ps ->
+            val t = mapa[ps.trechoId] ?: return@forEachIndexed
+            val pts = t.pontos()
+            val naRua = Geo.projetar(p, pts).distancia < 15
+            for (dir in 0..1) {
+                val o = RouteEngine.orientado(t, dir)
+                val nota = if (naRua && h != null) {
+                    // Já está nela: o sentido é o mesmo em que a pessoa anda
+                    difAngulo(h, Geo.rumoNoAvanco(o, Geo.projetar(p, o).avanco)) / 10.0
+                } else {
+                    val d = Geo.dist(p, o.first())
+                    val ang = if (h != null && d > 15) difAngulo(h, Geo.rumo(p, o.first())) else 0.0
+                    d * (1 + 0.8 * ang / 180.0)
+                }
+                if (nota < melhorNota) { melhorNota = nota; melhor = i; melhorDir = dir }
+            }
+        }
+        if (melhor < 0) return plano
+        val escolhida = resto[melhor].copy(dir = melhorDir)
+        return plano.take(indice) + escolhida + resto.filterIndexed { i, _ -> i != melhor }
     }
 
     fun alternarPorRua(v: Boolean) {
@@ -424,14 +594,14 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
     }
 
     /** A equipe quer fazer agora outra rua: ela vira a atual e o resto é refeito a partir do fim dela. */
-    fun trocarPara(trechoId: String) {
+    fun trocarPara(trechoId: String, dirForcado: Int? = null, silencioso: Boolean = false) {
         val ex = _execucao.value ?: return
         val s = setorAtivo.value ?: return
         val t = trechos.value.find { it.id == trechoId } ?: return
         val pos = posicaoAtual.value?.let { ponto(it) }
         val pts = t.pontos()
-        // Entra pela ponta mais perto de onde a pessoa está
-        val dir = if (pos != null && Geo.dist(pos, pts.last()) < Geo.dist(pos, pts.first())) 1 else 0
+        // Entra pela ponta mais perto de onde a pessoa está (ou no sentido em que ela já está varrendo)
+        val dir = dirForcado ?: if (pos != null && Geo.dist(pos, pts.last()) < Geo.dist(pos, pts.first())) 1 else 0
         val restoAntigo = ex.plano.drop(ex.indice)
         val daRua = restoAntigo.filter { it.trechoId == trechoId }
         val lados = if (ex.porRua) listOf(0) else (0 until t.lados.coerceIn(1, 2)).filter { !t.ladoFeito(it) }.ifEmpty { listOf(0) }
@@ -458,7 +628,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
             deteccaoRecusada = null
             salvarExecucao()
             vibrar(80)
-            falar("Certo. Agora: ${t.nomeRua}.")
+            falar(if (silencioso) "Agora: ${t.nomeRua}." else "Certo. Agora: ${t.nomeRua}.")
             posicaoAtual.value?.let { acompanhar(it) }
         }
     }
@@ -783,6 +953,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         if (prefs.getString("dia_${s.id}", "") != hoje()) {
             repository.zerarProgresso(s.id)
             prefs.edit().putString("dia_${s.id}", hoje()).apply()
+            limparCobertura()
         }
     }
 
@@ -822,6 +993,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch {
             novoDiaSeNecessario(s)
             repository.marcarFeito(t.id, feita)
+            if (!feita) limparCobertura(listOf(t.id))
             if (_execucao.value != null) replanejarResto(t.id, if (feita) "${t.nomeRua}: finalizada ✓" else "${t.nomeRua}: volta a faltar.")
             else avisar(if (feita) "${t.nomeRua}: finalizada ✓" else "${t.nomeRua}: volta a faltar.")
         }
@@ -1034,7 +1206,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
     fun zerarProgresso() {
         if (_execucao.value != null) return avisar("Encerre a varrição antes.")
         val s = setorAtivo.value ?: return
-        viewModelScope.launch { repository.zerarProgresso(s.id); avisar("Progresso zerado.") }
+        viewModelScope.launch { repository.zerarProgresso(s.id); limparCobertura(); avisar("Progresso zerado.") }
     }
 
     /* ---------- Varrição (do carrinho ao carrinho) ---------- */
@@ -1097,7 +1269,36 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
             return
         }
         val p = ponto(pos)
-        val atual = passadaAtual(ex)
+        // Caminho recente (para saber a velocidade e o sentido em que a pessoa vai)
+        val agoraMs = System.currentTimeMillis()
+        if (pos.precisaoMetros <= 30f) {
+            rastro.addLast(agoraMs to p)
+            while (rastro.size > 2 && agoraMs - rastro.first().first > 30_000) rastro.removeFirst()
+        }
+        // O que o GPS viu a equipe varrer
+        val varrendoEm = registrarCobertura(ex, pos, p)
+        if (_execucao.value !== ex) return     // a rua foi concluída agora; o resto já foi atualizado
+        val atual0 = passadaAtual(ex)
+        // Ordem livre: se estão varrendo outra rua que falta, o app passa a acompanhar essa
+        if (_modoLivre.value && ex.porRua && varrendoEm != null && varrendoEm != atual0?.second?.id && ex.fase != FaseExecucao.VOLTANDO) {
+            if (varrendoEm == trechoSeguido) vezesSeguido++ else { trechoSeguido = varrendoEm; vezesSeguido = 1 }
+            if (vezesSeguido >= 4) {
+                trechoSeguido = null; vezesSeguido = 0
+                val t = trechos.value.find { it.id == varrendoEm }
+                if (t != null) {
+                    val h = rumoMovimento(p)
+                    val dir = if (h != null) {
+                        val o0 = RouteEngine.orientado(t, 0)
+                        if (difAngulo(h, Geo.rumoNoAvanco(o0, Geo.projetar(p, o0).avanco)) <= 90) 0 else 1
+                    } else null
+                    trocarPara(t.id, dir, silencioso = true)
+                    return
+                }
+            }
+        } else if (varrendoEm == null || varrendoEm == atual0?.second?.id) {
+            trechoSeguido = null; vezesSeguido = 0
+        }
+        val atual = atual0
         if (ex.fase == FaseExecucao.VOLTANDO || atual == null) {
             val d = Geo.dist(p, devolucao(s))
             if (d < 30) {
@@ -1141,8 +1342,23 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
             }
             FaseExecucao.VARRENDO -> {
                 val fora = pr.distancia > 40
-                val prog = if (pr.total > 0) pr.avanco / pr.total else 0.0
-                if (_concluirSozinho.value && pr.distancia < 30 && pr.total - pr.avanco < 12) {
+                // Rua inteira: o quanto foi varrido vem do GPS (pedaços por onde a equipe passou)
+                val cob = if (ex.porRua) _cobertura.value[trecho.id] else null
+                val prog = when {
+                    cob != null && cob.isNotEmpty() -> cob.count { it == '1' }.toDouble() / cob.length
+                    pr.total > 0 -> pr.avanco / pr.total
+                    else -> 0.0
+                }
+                val falta = if (cob != null && cob.isNotEmpty()) pr.total * (1 - prog) else pr.total - pr.avanco
+                if (ex.porRua && fora && _modoLivre.value) {
+                    // Ordem livre: saiu da rua sem terminar. Sem alarme — o app acompanha para onde forem.
+                    _execucao.value = ex.copy(metros = metros, fora = false, progresso = prog)
+                    _aviso.value = AvisoGps(StatusGpsAlerta.AMARELO, "FALTA TERMINAR A ${trecho.nomeRua.uppercase()}", "Faltam ~${falta.toInt()} m dela. Se forem para outra rua, o app acompanha.", pr.distancia)
+                    salvarExecucao()
+                    return
+                }
+                // Lado a lado: conclui ao chegar no fim. Rua inteira: só pela cobertura do GPS (acima).
+                if (!ex.porRua && _concluirSozinho.value && pr.distancia < 30 && pr.total - pr.avanco < 12) {
                     _execucao.value = ex.copy(metros = metros, progresso = 1.0)
                     concluirPassada(auto = true)
                     return
@@ -1155,7 +1371,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
                 _aviso.value = if (fora) {
                     AvisoGps(StatusGpsAlerta.VERMELHO, "FORA DA ROTA", "Você saiu da ${trecho.nomeRua}. Volte para a linha laranja.", pr.distancia)
                 } else {
-                    AvisoGps(StatusGpsAlerta.VERDE, "RUA CORRETA", "Varrendo ${(prog * 100).toInt()}% · faltam ${(pr.total - pr.avanco).toInt()} m", pr.total - pr.avanco)
+                    AvisoGps(StatusGpsAlerta.VERDE, "RUA CORRETA", "Varrido ${(prog * 100).toInt()}% · faltam ~${falta.toInt()} m", falta)
                 }
             }
             FaseExecucao.VOLTANDO -> {}
@@ -1175,12 +1391,20 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
             }
         }
         val novoIndice = ex.indice + 1
-        var fase = if (novoIndice >= ex.plano.size) FaseExecucao.VOLTANDO else FaseExecucao.INDO
-        val prox = passadaAtual(ex.copy(indice = novoIndice))
+        if (atual != null && ex.porRua) {
+            // Rua terminada: some a cobertura dela (fica toda verde no mapa)
+            val t = atual.second
+            concluidasGps.add(t.id)
+            val n = maxOf(1, Math.ceil(Geo.comprimento(t.pontos()) / passoCob).toInt())
+            salvarCobertura(_cobertura.value + (t.id to "1".repeat(n)), forcar = true)
+        }
+        val planoNovo = if (_modoLivre.value && ex.porRua) proximaPorDirecao(ex.plano, novoIndice, pos?.let { ponto(it) }) else ex.plano
+        var fase = if (novoIndice >= planoNovo.size) FaseExecucao.VOLTANDO else FaseExecucao.INDO
+        val prox = passadaAtual(ex.copy(plano = planoNovo, indice = novoIndice))
         if (prox != null && pos != null && Geo.dist(ponto(pos), pontosOrientados(prox.first, prox.second).first()) < 25) {
             fase = FaseExecucao.VARRENDO
         }
-        _execucao.value = ex.copy(indice = novoIndice, fase = fase, inicioPassada = System.currentTimeMillis(), progresso = 0.0, fora = false)
+        _execucao.value = ex.copy(plano = planoNovo, indice = novoIndice, fase = fase, inicioPassada = System.currentTimeMillis(), progresso = 0.0, fora = false)
         limparDeteccao()
         salvarExecucao()
         if (auto) vibrar(100, 60, 100) else vibrar(60)

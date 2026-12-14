@@ -68,9 +68,35 @@ data class DadosMapa(
     val foraHoje: Set<String> = emptySet(),
     /** Rua que está sendo varrida agora */
     val atualId: String? = null,
-    /** "limpo" (mapa claro e nítido, CARTO) ou "osm" (OpenStreetMap padrão) */
-    val estilo: String = "limpo"
+    /** "limpo" (mapa claro, CARTO) ou "osm" (OpenStreetMap padrão) */
+    val estilo: String = "osm",
+    /** Pedaços de cada rua por onde o GPS viu a equipe varrer (trechoId -> "0110…") */
+    val cobertura: Map<String, String> = emptyMap()
 )
+
+/** Pedaço da linha entre "a" e "b" metros do começo. */
+private fun subLinha(pts: List<Ponto>, a: Double, b: Double): List<Ponto> {
+    val depois = Geo.cortar(pts, a).second
+    return Geo.cortar(depois, b - a).first
+}
+
+/** Partes da rua já varridas (sequências de "1" na cobertura). */
+private fun partesVarridas(pts: List<Ponto>, cob: String): List<List<Ponto>> {
+    if (cob.isEmpty() || !cob.contains('1') || pts.size < 2) return emptyList()
+    val total = Geo.comprimento(pts)
+    val passo = total / cob.length
+    val partes = mutableListOf<List<Ponto>>()
+    var i = 0
+    while (i < cob.length) {
+        if (cob[i] == '1') {
+            var j = i
+            while (j + 1 < cob.length && cob[j + 1] == '1') j++
+            partes.add(subLinha(pts, i * passo, minOf(total, (j + 1) * passo)))
+            i = j + 1
+        } else i++
+    }
+    return partes.filter { it.size >= 2 }
+}
 
 /* Cores do mapa: dá para ver de relance o que falta e o que já foi feito */
 private val COR_FALTA = 0xFFF97316.toInt()        // laranja: falta varrer
@@ -195,7 +221,7 @@ private fun desenhar(mv: MapView, d: DadosMapa, eventos: MapEventsOverlay, estad
 
     val chave = listOf(
         d.trechos.map { it.id to it.ladosFeitos }, d.trechos.map { it.geometriaJson.length }, d.ordem, d.destaque, d.guia,
-        d.montagem, d.modo, d.carrinho, d.devolucao, d.enquadrar, d.setor?.id, d.foraHoje, d.atualId
+        d.montagem, d.modo, d.carrinho, d.devolucao, d.enquadrar, d.setor?.id, d.foraHoje, d.atualId, d.cobertura
     ).hashCode()
     if (chave != estado.chaveDesenho || estado.voce == null) {
         estado.chaveDesenho = chave
@@ -298,6 +324,8 @@ private fun redesenhar(mv: MapView, d: DadosMapa, eventos: MapEventsOverlay, est
             else -> {
                 mv.overlays.add(linha(pts, 0xFFFFFFFF.toInt(), 11.5f))
                 mv.overlays.add(linha(pts, COR_FALTA, 7.5f))
+                // O pedaço que o GPS já viu varrer fica verde
+                d.cobertura[t.id]?.let { cob -> partesVarridas(pts, cob).forEach { mv.overlays.add(linha(it, COR_FEITA, 7.5f)) } }
                 // Lado a lado: metade feita aparece com um fio verde no meio
                 if (parcial) mv.overlays.add(linha(pts, COR_FEITA, 2.5f))
                 val n = d.ordem[t.id]
@@ -312,6 +340,9 @@ private fun redesenhar(mv: MapView, d: DadosMapa, eventos: MapEventsOverlay, est
         mv.overlays.add(linha(pts, 0xFFFFFFFF.toInt(), 18f))
         mv.overlays.add(linha(pts, COR_ATUAL_BORDA, 14f))
         mv.overlays.add(linha(pts, COR_FALTA, 9.5f))
+        d.trechos.find { it.id == d.atualId }?.let { t ->
+            d.cobertura[t.id]?.let { cob -> partesVarridas(t.pontos(), cob).forEach { mv.overlays.add(linha(it, COR_FEITA, 9.5f)) } }
+        }
         val total = Geo.comprimento(pts)
         val qtd = (total / 70).toInt().coerceIn(2, 6)
         (1..qtd).forEach { k ->

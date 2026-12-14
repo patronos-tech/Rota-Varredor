@@ -65,6 +65,7 @@ fun SectorDetailScreen(
     val turno by viewModel.turno.collectAsState()
     val porRua by viewModel.porRua.collectAsState()
     val estiloMapa by viewModel.estiloMapa.collectAsState()
+    val modoLivre by viewModel.modoLivre.collectAsState()
     val context = LocalContext.current
 
     var folhaAberta by remember { mutableStateOf<String?>(null) }
@@ -266,8 +267,9 @@ fun SectorDetailScreen(
                     }
                     LinhaChave("Equipe varre os 2 lados juntos", "Terminou a rua, vem a próxima. Desligue se varre um lado de cada vez.", porRua) { viewModel.alternarPorRua(it) }
                     LinhaChave("Instruções por voz", "Fala a próxima rua e os avisos.", voz) { viewModel.alternarVoz(it) }
-                    LinhaChave("Mapa limpo e nítido", "Desligue se o mapa ficar em branco (volta para o OpenStreetMap comum).", estiloMapa == "limpo") { viewModel.alternarMapaLimpo(it) }
-                    LinhaChave("Concluir lado sozinho", "Pelo GPS, ao chegar no fim da rua.", auto) { viewModel.alternarConcluirSozinho(it) }
+                    LinhaChave("Próxima rua por onde eu ando", "Ligado: o app segue vocês. Desligado: segue a ordem do app.", modoLivre) { viewModel.alternarModoLivre(it) }
+                    LinhaChave("Mapa claro (outro fundo)", "Fundo de mapa mais claro. Desligado: OpenStreetMap comum.", estiloMapa == "limpo") { viewModel.alternarMapaLimpo(it) }
+                    LinhaChave("Terminar a rua sozinho pelo GPS", "Só quando passarem pela rua toda. Desligado: só pelo botão.", auto) { viewModel.alternarConcluirSozinho(it) }
                     LinhaChave("Modo teste", "Para treinar sem sair de casa. Deixe desligado na rua.", simulador) { viewModel.alternarModoSimulador(it) }
 
                     SeparadorAjustes("Trechos")
