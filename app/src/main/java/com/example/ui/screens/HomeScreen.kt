@@ -1,5 +1,15 @@
 package com.example.ui.screens
 
+import androidx.compose.material3.TextButton
+
+import androidx.compose.material3.CircularProgressIndicator
+
+import androidx.compose.material3.AlertDialog
+
+import androidx.compose.foundation.verticalScroll
+
+import androidx.compose.foundation.rememberScrollState
+
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -108,5 +118,51 @@ fun HomeScreen(viewModel: RotaVarredorViewModel) {
         }
         // Durante a varrição o mapa ocupa a tela toda (sem cabeçalho nem abas)
         if (execucao == null) NavRV(abas, aba) { aba = it }
+    }
+
+    // Leitura da folha pela foto (pode vir da aba Setor ou do Novo setor)
+    val leitura by viewModel.leitura.collectAsState()
+    leitura?.let { l -> DialogoLeitura(l, viewModel, verNoMapa = { aba = 0 }) }
+}
+
+@Composable
+private fun DialogoLeitura(l: RotaVarredorViewModel.LeituraFolha, viewModel: RotaVarredorViewModel, verNoMapa: () -> Unit) {
+    when {
+        !l.fim -> AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Lendo a folha", fontWeight = FontWeight.Bold) },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(color = RV.Laranja, modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
+                    Spacer(Modifier.width(14.dp))
+                    Text(l.etapa, fontSize = 15.sp)
+                }
+            },
+            confirmButton = {}
+        )
+        l.ok -> AlertDialog(
+            onDismissRequest = { viewModel.fecharLeitura() },
+            title = { Text("Achei ${l.ruas.size} ruas", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${l.trechos} trechos · ${"%.1f".format(l.metros / 1000).replace('.', ',')} km de rua. A rota já foi calculada.", fontSize = 14.sp)
+                    Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
+                        l.ruas.forEach { Text("• $it", fontSize = 13.5.sp, color = RV.TextoSuave) }
+                    }
+                    Text("Confira no mapa. Se faltar ou sobrar alguma, toque nela ou use Ajustes → Montar trechos.", fontSize = 12.5.sp, color = RV.TextoSuave)
+                }
+            },
+            confirmButton = { TextButton(onClick = { viewModel.fecharLeitura(); verNoMapa() }) { Text("Ver no mapa", fontWeight = FontWeight.Bold) } },
+            dismissButton = { TextButton(onClick = { viewModel.desfazerLeitura() }) { Text("Desfazer") } }
+        )
+        else -> AlertDialog(
+            onDismissRequest = { viewModel.fecharLeitura() },
+            title = { Text("Não deu para ler a folha", fontWeight = FontWeight.Bold) },
+            text = { Text(l.erro ?: "", fontSize = 14.sp) },
+            confirmButton = {
+                TextButton(onClick = { viewModel.fecharLeitura(); viewModel.iniciarMontagem(); verNoMapa() }) { Text("Marcar à mão", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { viewModel.fecharLeitura() }) { Text("Fechar") } }
+        )
     }
 }

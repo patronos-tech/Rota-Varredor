@@ -27,7 +27,7 @@ object OsmService {
     private fun abrir(url: String): HttpURLConnection =
         (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15000
-            readTimeout = 30000
+            readTimeout = 90000
             setRequestProperty("User-Agent", UA)
             setRequestProperty("Accept-Language", "pt-BR")
         }
@@ -117,6 +117,22 @@ object OsmService {
         }
         return grupos.map { (nome, ways) -> com.example.model.RuaOsm(nome, ways, RouteEngine.normalizar(nome)) }
             .sortedBy { it.busca }
+    }
+
+    /** Ruas de carro (com e sem nome) num raio do ponto, com o tipo: usadas para ler a folha pela foto. */
+    suspend fun viasDaRegiao(centro: Ponto, raio: Int = 2500): List<LeitorDeFolha.Via> {
+        val tipos = LeitorDeFolha.CARROS.joinToString("|")
+        val j = overpass("[out:json][timeout:120];way(around:$raio,${centro.lat},${centro.lon})[highway~\"^($tipos)$\"];out tags geom;")
+        val els = j.optJSONArray("elements") ?: return emptyList()
+        val vias = ArrayList<LeitorDeFolha.Via>()
+        for (i in 0 until els.length()) {
+            val w = els.getJSONObject(i)
+            val tags = w.optJSONObject("tags")
+            val g = geometria(w)
+            if (g.size < 2) continue
+            vias.add(LeitorDeFolha.Via(tags?.optString("name")?.trim()?.ifBlank { null }, tags?.optString("highway").orEmpty(), g))
+        }
+        return vias
     }
 
     /** Altitude em metros de cada ponto (para achar as subidas). */

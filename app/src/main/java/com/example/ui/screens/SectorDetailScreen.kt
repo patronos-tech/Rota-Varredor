@@ -85,6 +85,7 @@ fun SectorDetailScreen(
     var dialogoEndereco by remember { mutableStateOf(false) }
     var dialogoRestaurar by remember { mutableStateOf(false) }
     var dialogoTurno by remember { mutableStateOf(false) }
+    var dialogoLerFolha by remember { mutableStateOf(false) }
     var verTodos by remember { mutableStateOf(false) }
 
     val hoje = viewModel.diaDeHoje()
@@ -227,6 +228,13 @@ fun SectorDetailScreen(
                             }
                         }
                     }
+                    if (folhas.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        BotaoLaranja("LER AS RUAS DA FOLHA", Icons.Filled.Search, altura = 50.dp, enabled = execucao == null) {
+                            if (trechos.isEmpty()) viewModel.lerFolha() else dialogoLerFolha = true
+                        }
+                        Text("O app acha as ruas destacadas na foto, coloca os nomes e monta a rota.", color = RV.TextoSuave, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                    }
                 }
             }
 
@@ -337,6 +345,16 @@ fun SectorDetailScreen(
             },
             confirmButton = { TextButton(onClick = { viewModel.editarTrecho(t, nome, lados); trechoEditando = null }) { Text("Salvar", fontWeight = FontWeight.Bold) } },
             dismissButton = { TextButton(onClick = { trechoEditando = null }) { Text("Cancelar") } }
+        )
+    }
+
+    if (dialogoLerFolha) {
+        AlertDialog(
+            onDismissRequest = { dialogoLerFolha = false },
+            title = { Text("Ler as ruas da folha?", fontWeight = FontWeight.Bold) },
+            text = { Text("As ruas do setor serão trocadas pelas que o app achar na foto. Se não ficar bom, dá para desfazer.") },
+            confirmButton = { TextButton(onClick = { dialogoLerFolha = false; viewModel.lerFolha() }) { Text("Ler", fontWeight = FontWeight.Bold) } },
+            dismissButton = { TextButton(onClick = { dialogoLerFolha = false }) { Text("Cancelar") } }
         )
     }
 

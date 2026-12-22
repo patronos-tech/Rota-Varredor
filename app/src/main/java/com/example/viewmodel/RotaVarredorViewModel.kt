@@ -20,6 +20,9 @@ import com.example.model.*
 import com.example.service.AnalyticsLearningService
 import com.example.service.Geo
 import com.example.service.GpsTrackerManager
+import com.example.service.LeitorDeFolha
+import com.example.ui.components.folhaRecurso
+import com.example.ui.components.folhasDoSetor
 import com.example.service.OsmService
 import com.example.service.RouteEngine
 import com.example.service.Voz
@@ -849,16 +852,140 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
                 dataCriacao = System.currentTimeMillis(),
                 diasSemana = dias, periodo = periodo, enderecoCarrinho = endereco
             )
-            repository.salvarSetor(novo)
+            var atual = novo
+            repository.salvarSetor(atual)
             if (fotos.isNotEmpty()) {
                 val chaves = guardarFotos(cod, fotos)
-                if (chaves.isNotEmpty()) repository.salvarSetor(novo.copy(folhas = chaves.joinToString(",")))
+                if (chaves.isNotEmpty()) { atual = atual.copy(folhas = chaves.joinToString(",")); repository.salvarSetor(atual) }
+            }
+            // Endereço do carrinho: também diz em que região procurar as ruas da foto
+            if (endereco.isNotBlank()) {
+                val p = OsmService.geocodificar(endereco)
+                if (p != null) {
+                    atual = atual.copy(
+                        pontoRetiradaLat = p.lat, pontoRetiradaLon = p.lon, pontoDevolucaoLat = p.lat, pontoDevolucaoLon = p.lon,
+                        geocodificado = true
+                    )
+                    repository.salvarSetor(atual)
+                }
             }
             selecionarSetor(cod)
-            if (endereco.isNotBlank()) buscarEnderecoCarrinho(endereco, cod)
-            avisar("Setor $cod criado. Agora marque o carrinho e as ruas.")
+            if (atual.folhas.isNotBlank()) lerFolha(setorId = cod)
+            else avisar("Setor $cod criado. Agora marque o carrinho e as ruas.")
         }
         return true
+    }
+
+    /* ---------- Ler a folha pela foto: acha as ruas destacadas e põe no setor ---------- */
+    data class LeituraFolha(
+        val etapa: String = "",
+        val fim: Boolean = false,
+        val ok: Boolean = false,
+        val ruas: List<String> = emptyList(),
+        val trechos: Int = 0,
+        val metros: Double = 0.0,
+        val erro: String? = null
+    )
+
+    private val _leitura = MutableStateFlow<LeituraFolha?>(null)
+    val leitura: StateFlow<LeituraFolha?> = _leitura.asStateFlow()
+    private var antesDaLeitura: Pair<String, List<TrechoEntity>>? = null
+
+    fun fecharLeitura() { _leitura.value = null }
+
+    /** Abre a foto da folha já reduzida (lado maior com até 1400 pixels). */
+    private fun abrirImagemDaFolha(chave: String): LeitorDeFolha.Imagem? = try {
+        val res = folhaRecurso(chave)
+        val caminho = chave.removePrefix("arquivo:")
+        val op = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        if (res != null) BitmapFactory.decodeResource(app().resources, res, op) else BitmapFactory.decodeFile(caminho, op)
+        var amostra = 1
+        while (maxOf(op.outWidth, op.outHeight) / (amostra * 2) >= 1400) amostra *= 2
+        val op2 = BitmapFactory.Options().apply { inSampleSize = amostra; inScaled = false }
+        var bmp = (if (res != null) BitmapFactory.decodeResource(app().resources, res, op2) else BitmapFactory.decodeFile(caminho, op2))
+        if (bmp != null) {
+            val f = 1400.0 / maxOf(bmp.width, bmp.height)
+            if (f < 1) bmp = Bitmap.createScaledBitmap(bmp, (bmp.width * f).toInt(), (bmp.height * f).toInt(), true)
+            val px = IntArray(bmp.width * bmp.height)
+            bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+            LeitorDeFolha.Imagem(bmp.width, bmp.height, px)
+        } else null
+    } catch (e: Throwable) {
+        null
+    }
+
+    /**
+     * Lê a foto da folha do setor: acha as ruas destacadas, encaixa no mapa e troca os trechos do setor
+     * pelas ruas achadas (com os nomes). Dá para desfazer.
+     */
+    fun lerFolha(chave: String? = null, setorId: String? = null) {
+        val id = setorId ?: setorAtivo.value?.id ?: return
+        if (_execucao.value != null) return avisar("Encerre a varrição antes.")
+        if (_leitura.value?.fim == false) return
+        viewModelScope.launch {
+            val s = repository.setor(id) ?: return@launch
+            val k = chave ?: folhasDoSetor(s.folhas).firstOrNull()
+            if (k == null) { avisar("Ponha a foto da folha primeiro."); return@launch }
+            _leitura.value = LeituraFolha("Abrindo a foto…")
+            val img = withContext(Dispatchers.IO) { abrirImagemDaFolha(k) }
+            if (img == null) { _leitura.value = LeituraFolha(fim = true, erro = "Não consegui abrir a foto."); return@launch }
+            // Onde procurar: carrinho (se o endereço foi achado), senão onde a pessoa está
+            val pos = posicaoAtual.value
+            val centro = when {
+                s.geocodificado || s.carrinhoConfirmado -> carrinho(s)
+                pos != null -> ponto(pos)
+                else -> carrinho(s)
+            }
+            _leitura.value = LeituraFolha("Baixando o mapa da região…")
+            val vias = try { OsmService.viasDaRegiao(centro, 2500) } catch (e: Exception) { null }
+            if (vias.isNullOrEmpty()) {
+                _leitura.value = LeituraFolha(fim = true, erro = "Sem internet para baixar o mapa da região. Tente de novo com internet.")
+                return@launch
+            }
+            val r = withContext(Dispatchers.Default) {
+                try {
+                    LeitorDeFolha.ler(img, vias, centro) { etapa -> _leitura.value = LeituraFolha(etapa) }
+                } catch (e: Throwable) {
+                    null
+                }
+            }
+            val confiavel = r != null && r.trechos.isNotEmpty() && r.acerto >= 0.6 && (r.confianca >= 6.5 || (r.confianca >= 5.5 && r.acerto >= 0.8))
+            if (r == null || !confiavel) {
+                _leitura.value = LeituraFolha(
+                    fim = true,
+                    erro = "Não consegui encaixar a foto no mapa.\n\n" +
+                        "• Funciona melhor com o print do PDF da folha (o mapa com as ruas em vermelho e amarelo).\n" +
+                        "• Se for foto do papel: de cima, com a folha inteira, reta e com boa luz.\n" +
+                        "• Confira o endereço do carrinho: o app procura as ruas perto dele.\n" +
+                        "• Ou marque as ruas à mão no mapa."
+                )
+                return@launch
+            }
+            antesDaLeitura = id to repository.trechosSync(id)
+            val novos = r.trechos.mapIndexed { i, t -> novoTrecho(id, t.nome, t.pts, 2, i + 1) }
+            repository.trocarTrechosDoSetor(id, novos)
+            prefs.edit().putBoolean("editou_$id", true).apply()
+            selecionarSetor(id)
+            if (maxOf(img.w, img.h) < 900) avisar("A foto está pequena: ruas curtas podem ter ficado de fora. Um print maior ajuda.")
+            _leitura.value = LeituraFolha(
+                fim = true, ok = true,
+                ruas = r.trechos.map { it.nome }.distinct().sorted(),
+                trechos = r.trechos.size,
+                metros = r.trechos.sumOf { it.metros }
+            )
+            completarAltitudes()
+        }
+    }
+
+    /** Volta os trechos que o setor tinha antes de ler a foto. */
+    fun desfazerLeitura() {
+        val (id, antes) = antesDaLeitura ?: return
+        _leitura.value = null
+        viewModelScope.launch {
+            repository.trocarTrechosDoSetor(id, antes)
+            antesDaLeitura = null
+            avisar("Voltei as ruas de antes.")
+        }
     }
 
     /** Guarda as fotos da folha dentro do app (reduzidas e de pé, como foram tiradas). */

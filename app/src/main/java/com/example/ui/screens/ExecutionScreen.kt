@@ -575,10 +575,19 @@ private fun PainelSemTrechos(viewModel: RotaVarredorViewModel, s: SetorEntity, o
         }
     }
     // 2. Ruas
+    val temFolha = folhasDoSetor(s.folhas).isNotEmpty()
     CartaoRV(padding = 12.dp) {
-        TituloCartao(Icons.Filled.Edit, "2. Marcar as ruas pintadas", "Toque no começo e no fim de cada rua, ou digite o nome")
+        TituloCartao(Icons.Filled.Edit, "2. As ruas do setor", if (temFolha) "O app lê as ruas destacadas na foto da folha" else "Ponha a foto da folha na aba Setor, ou marque à mão")
         Spacer(Modifier.height(10.dp))
-        BotaoLaranja("MARCAR AS RUAS NO MAPA", Icons.Filled.Edit, altura = 52.dp) { viewModel.iniciarMontagem() }
+        if (temFolha) {
+            BotaoLaranja("LER AS RUAS DA FOTO", Icons.Filled.Search, altura = 52.dp) { viewModel.lerFolha() }
+            Spacer(Modifier.height(8.dp))
+            BotaoContorno("Marcar à mão no mapa", Icons.Filled.Edit, Modifier.fillMaxWidth(), altura = 44.dp) { viewModel.iniciarMontagem() }
+        } else {
+            BotaoLaranja("PÔR A FOTO DA FOLHA", Icons.Filled.AddPhotoAlternate, altura = 52.dp) { onIrParaSetor() }
+            Spacer(Modifier.height(8.dp))
+            BotaoContorno("Marcar à mão no mapa", Icons.Filled.Edit, Modifier.fillMaxWidth(), altura = 44.dp) { viewModel.iniciarMontagem() }
+        }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         folhasDoSetor(s.folhas).firstOrNull()?.let { f -> BotaoContorno("Ver a folha", Icons.Filled.Description, Modifier.weight(1f)) { abrirFolha(f) } }
