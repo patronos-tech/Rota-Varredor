@@ -1,0 +1,175 @@
+{
+ "Rua Jardim Tamoio": [
+  {
+   "lat": -23.5534271,
+   "lon": -46.4322225,
+   "nome": "Rua Jardim Tamoio, Jardim São Pedro, José Bonifácio, São Paulo, Região Sudeste, 08255-170, Brasil"
+  },
+  {
+   "lat": -23.5545831,
+   "lon": -46.4398029,
+   "nome": "Rua Jardim Tamoio, Jardim Ivete, José Bonifácio, São Paulo, Região Sudeste, 08255-210, Brasil"
+  },
+  {
+   "lat": -23.5540367,
+   "lon": -46.4358235,
+   "nome": "Rua Jardim Tamoio, Jardim Ivete, José Bonifácio, São Paulo, Região Sudeste, 08255-010, Brasil"
+  }
+ ],
+ "Rua Silvianópolis": [
+  {
+   "lat": -23.5482323,
+   "lon": -46.4289545,
+   "nome": "Rua Silvianópolis, Jardim São Pedro, José Bonifácio, São Paulo, Região Sudeste, 08420-680, Brasil"
+  },
+  {
+   "lat": -23.5499721,
+   "lon": -46.4346646,
+   "nome": "Rua Silvianópolis, Jardim São Pedro, José Bonifácio, São Paulo, Região Sudeste, 08255-480, Brasil"
+  },
+  {
+   "lat": -23.5501544,
+   "lon": -46.4356519,
+   "nome": "Rua Silvianópolis, COHAB 2, José Bonifácio, São Paulo, Região Sudeste, 08255-480, Brasil"
+  }
+ ],
+ "Rua São João Marcos": [
+  {
+   "lat": -23.5488619,
+   "lon": -46.4287465,
+   "nome": "Rua São João Marcos, Jardim São Pedro, José Bonifácio, São Paulo, Região Sudeste, 08420-690, Brasil"
+  }
+ ],
+ "Rua Agrimensor Sugaya": [
+  {
+   "lat": -23.5584593,
+   "lon": -46.4400208,
+   "nome": "Rua Agrimensor Sugaya, Jardim Ivete, José Bonifácio, São Paulo, Região Sudeste, 08255-010, Brasil"
+  },
+  {
+   "lat": -23.5588626,
+   "lon": -46.4319742,
+   "nome": "Rua Agrimensor Sugaya, Jardim Ivete, José Bonifácio, São Paulo, Região Sudeste, 08255-170, Brasil"
+  },
+  {
+   "lat": -23.5597343,
+   "lon": -46.4285157,
+   "nome": "Rua Agrimensor Sugaya, Jardim São Pedro, José Bonifácio, São Paulo, Região Sudeste, 08260-090, Brasil"
+  }
+ ],
+ "Rua Luz do Sol": [
+  {
+   "lat": -23.5524061,
+   "lon": -46.4273526,
+   "nome": "Rua Luz do Sol, Jardim São Pedro, José Bonifácio, São Paulo, Região Sudeste, 08253-445, Brasil"
+  },
+  {
+   "lat": -23.5697696,
+   "lon": -46.8049379,
+   "nome": "Rua Luz do Sol, Vila Jardim Paulista, Veloso, Conceição, Osasco, São Paulo, Região Sudeste, 06150-000, Brasil"
+  },
+  {
+   "lat": -23.6538077,
+   "lon": -46.4948382,
+   "nome": "Rua Luz do Sol, Vila Capuava Unida, Jardim Alzira Franco, Capuava, Santo André, São Paulo, Região Sudeste, 09274-050, Brasil"
+  }
+ ],
+ "Rua Casa no Campo": [
+  {
+   "lat": -23.5541089,
+   "lon": -46.4297937,
+   "nome": "Rua Casa no Campo, Jardim São Pedro, José Bonifácio, São Paulo, Região Sudeste, 08255-170, Brasil"
+  }
+ ],
+ "Rua Águas de Março": [
+  {
+   "lat": -23.5533836,
+   "lon": -46.4302304,
+   "nome": "Rua Águas de Março, Jardim São Pedro, José Bonifácio, São Paulo, Região Sudeste, 08255-170, Brasil"
+  },
+  {
+   "lat": -23.5632854,
+   "lon": -46.8054124,
+   "nome": "Rua Águas de Marco, Veloso, Padroeira, Osasco, São Paulo, Região Sudeste, 06152-010, Brasil"
+  }
+ ],
+ "Rua Verbos do Amor": [
+  {
+   "lat": -23.5526625,
+   "lon": -46.4267188,
+   "nome": "Rua Verbos do Amor, Jardim São Pedro, José Bonifácio, São Paulo, Região Sudeste, 08253-445, Brasil"
+  }
+ ],
+ "Rua Sal da Terra": [
+  {
+   "lat": -23.5530987,
+   "lon": -46.4265424,
+   "nome": "Rua Sal da Terra, Jardim São Pedro, José Bonifácio, São Paulo, Região Sudeste, 08253-445, Brasil"
+  }
+ ],
+ "Rua Farah Maluf": [
+  {
+   "lat": -23.5808813,
+   "lon": -46.5650542,
+   "nome": "Rua Salim Farah Maluf, Parque Sevilha, Água Rasa, São Paulo, Região Sudeste, 03156-170, Brasil"
+  },
+  {
+   "lat": -23.5367239,
+   "lon": -46.582695,
+   "nome": "Avenida Salim Farah Maluf, Belém, São Paulo, Região Sudeste, 03157-201, Brasil"
+  },
+  {
+   "lat": -23.5640434,
+   "lon": -46.5756051,
+   "nome": "Rua Pirajá, Vila Bertioga, Água Rasa, São Paulo, Região Sudeste, 03160-000, Brasil"
+  }
+ ],
+ "Rua Professor Leôncio Gurgel": [
+  {
+   "lat": -23.5467586,
+   "lon": -46.4318748,
+   "nome": "Rua Professor Leôncio Gurgel, Jardim São Pedro, José Bonifácio, São Paulo, Região Sudeste, 08420-660, Brasil"
+  }
+ ],
+ "Rua Cristóvão de Salamanca": [
+  {
+   "lat": -23.5576168,
+   "lon": -46.4349663,
+   "nome": "Rua Cristóvão de Salamanca, Jardim Ivete, José Bonifácio, São Paulo, Região Sudeste, 08255-010, Brasil"
+  }
+ ],
+ "Rua Pilar do Sul": [
+  {
+   "lat": -23.5434965,
+   "lon": -46.427849,
+   "nome": "Rua Pilar do Sul, Vila Santo Antônio, José Bonifácio, São Paulo, Região Sudeste, 08420-280, Brasil"
+  },
+  {
+   "lat": -23.5445142,
+   "lon": -46.4307974,
+   "nome": "Rua Pilar do Sul, COHAB 2, José Bonifácio, São Paulo, Região Sudeste, 08420-350, Brasil"
+  },
+  {
+   "lat": -23.5426455,
+   "lon": -46.4253788,
+   "nome": "Rua Pilar do Sul, Vila Santo Antônio, José Bonifácio, São Paulo, Região Sudeste, 08420-495, Brasil"
+  }
+ ],
+ "Rua Jaraguá do Sul": [
+  {
+   "lat": -23.5452891,
+   "lon": -46.4281573,
+   "nome": "Rua Jaraguá do Sul, Jardim São Pedro, José Bonifácio, São Paulo, Região Sudeste, 08420-650, Brasil"
+  },
+  {
+   "lat": -23.4695027,
+   "lon": -46.2954232,
+   "nome": "Rua Jaraguá do Sul, Parque Recanto Mônica, Recanto Mônica, Itaquaquecetuba, São Paulo, Região Sudeste, 08592-510, Brasil"
+  },
+  {
+   "lat": -23.4456985,
+   "lon": -46.5138784,
+   "nome": "Rua Jaragua do Sul, Vila Jardim Alvorada, Monte Carmelo, Guarulhos, São Paulo, Região Sudeste, 07122-000, Brasil"
+  }
+ ]
+}
