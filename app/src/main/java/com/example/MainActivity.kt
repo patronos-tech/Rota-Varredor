@@ -26,8 +26,12 @@ class MainActivity : ComponentActivity() {
         Configuration.getInstance().apply {
             load(applicationContext, getSharedPreferences("osmdroid", MODE_PRIVATE))
             userAgentValue = "RotaVarredor/2.0 (" + packageName + ")"
-            osmdroidBasePath = File(cacheDir, "osmdroid")
-            osmdroidTileCache = File(cacheDir, "osmdroid/tiles")
+            // Guarda as partes do mapa já vistas fora do cache temporário, por mais tempo, para usar sem internet
+            osmdroidBasePath = File(filesDir, "osmdroid")
+            osmdroidTileCache = File(filesDir, "osmdroid/tiles")
+            tileFileSystemCacheMaxBytes = 400L * 1024 * 1024
+            tileFileSystemCacheTrimBytes = 320L * 1024 * 1024
+            expirationOverrideDuration = 45L * 24 * 3600 * 1000
         }
         // Barras do sistema transparentes com ícones claros, sobre o fundo verde
         enableEdgeToEdge(

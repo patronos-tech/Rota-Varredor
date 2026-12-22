@@ -47,7 +47,10 @@ data class PontoGps(
     val precisaoMetros: Float = 5.0f,
     /** Rumo do movimento (graus, 0 = norte), quando a pessoa está andando */
     val rumo: Float? = null,
-    val velocidade: Float? = null
+    val velocidade: Float? = null,
+    /** Posição que o GPS deu, antes do filtro (para o diário do GPS) */
+    val latBruta: Double? = null,
+    val lonBruta: Double? = null
 )
 
 data class ResumoSetor(

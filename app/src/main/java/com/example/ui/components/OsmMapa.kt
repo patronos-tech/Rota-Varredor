@@ -71,8 +71,33 @@ data class DadosMapa(
     /** "limpo" (mapa claro, CARTO) ou "osm" (OpenStreetMap padrão) */
     val estilo: String = "osm",
     /** Pedaços de cada rua por onde o GPS viu a equipe varrer (trechoId -> "0110…") */
-    val cobertura: Map<String, String> = emptyMap()
+    val cobertura: Map<String, String> = emptyMap(),
+    /** Sem internet: ruas guardadas no celular, desenhadas pelo app com os nomes */
+    val ruasBase: List<com.example.service.LeitorDeFolha.Via>? = null
 )
+
+/** Nome da rua escrito ao longo dela (para o mapa sem internet). */
+private fun rotulo(ctx: Context, texto: String, grausBrutos: Float): BitmapDrawable {
+    var g = ((grausBrutos % 360f) + 360f) % 360f
+    // texto nunca de cabeça para baixo
+    if (g > 90f && g < 270f) g = (g + 180f) % 360f
+    val chave = "rot|$texto|${(g / 5).toInt()}"
+    return cacheIcones.getOrPut(chave) {
+        val dens = ctx.resources.displayMetrics.density
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11.5f * dens; typeface = android.graphics.Typeface.DEFAULT_BOLD }
+        val largura = p.measureText(texto)
+        val lado = (largura + 12 * dens).toInt()
+        val bmp = Bitmap.createBitmap(lado, lado, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.rotate(g - 90f, lado / 2f, lado / 2f)
+        val y = lado / 2f + p.textSize / 3f
+        p.style = Paint.Style.STROKE; p.strokeWidth = 3.5f * dens; p.color = 0xFFFFFFFF.toInt()
+        c.drawText(texto, (lado - largura) / 2f, y, p)
+        p.style = Paint.Style.FILL; p.color = 0xFF3F4A44.toInt()
+        c.drawText(texto, (lado - largura) / 2f, y, p)
+        BitmapDrawable(ctx.resources, bmp)
+    }
+}
 
 /** Pedaço da linha entre "a" e "b" metros do começo. */
 private fun subLinha(pts: List<Ponto>, a: Double, b: Double): List<Ponto> {
@@ -155,6 +180,9 @@ fun OsmMapa(
     val mapView = remember {
         MapView(context).apply {
             setTileSource(fonteDoMapa(dados.estilo))
+            // Onde o mapa ainda não carregou (ou sem internet): fundo claro liso, sem a grade cinza
+            overlayManager.tilesOverlay.loadingBackgroundColor = 0xFFF2EFE9.toInt()
+            overlayManager.tilesOverlay.loadingLineColor = 0xFFF2EFE9.toInt()
             setMultiTouchControls(true)
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
             minZoomLevel = 5.0
@@ -221,7 +249,8 @@ private fun desenhar(mv: MapView, d: DadosMapa, eventos: MapEventsOverlay, estad
 
     val chave = listOf(
         d.trechos.map { it.id to it.ladosFeitos }, d.trechos.map { it.geometriaJson.length }, d.ordem, d.destaque, d.guia,
-        d.montagem, d.modo, d.carrinho, d.devolucao, d.enquadrar, d.setor?.id, d.foraHoje, d.atualId, d.cobertura
+        d.montagem, d.modo, d.carrinho, d.devolucao, d.enquadrar, d.setor?.id, d.foraHoje, d.atualId, d.cobertura,
+        d.ruasBase?.size
     ).hashCode()
     if (chave != estado.chaveDesenho || estado.voce == null) {
         estado.chaveDesenho = chave
@@ -302,6 +331,24 @@ private fun redesenhar(mv: MapView, d: DadosMapa, eventos: MapEventsOverlay, est
     }
 
     val emRota = d.destaque != null
+    // Sem internet: desenha as ruas guardadas (como um mapa simples) por baixo de tudo
+    d.ruasBase?.let { base ->
+        for (v in base) {
+            if (v.pts.size < 2) continue
+            val larga = v.tipo in setOf("primary", "secondary", "trunk", "tertiary")
+            mv.overlays.add(linha(v.pts, 0xFFC9C3B8.toInt(), if (larga) 10f else 7.5f))
+            mv.overlays.add(linha(v.pts, 0xFFFFFFFF.toInt(), if (larga) 7.5f else 5f))
+        }
+        // um nome por rua, no meio do pedaço mais comprido
+        base.filter { it.nome != null && it.pts.size >= 2 }.groupBy { it.nome!! }.forEach { (nome, vs) ->
+            val v = vs.maxByOrNull { Geo.comprimento(it.pts) } ?: return@forEach
+            val L = Geo.comprimento(v.pts)
+            if (L < 60) return@forEach
+            val p = Geo.pontoNoAvanco(v.pts, L / 2)
+            val r = Geo.rumoNoAvanco(v.pts, L / 2).toFloat()
+            mv.overlays.add(marcador(p, rotulo(ctx, nome.removePrefix("Rua ").removePrefix("Avenida ").let { if (nome.startsWith("Avenida")) "Av. $it" else it }, r + estado.giro)))
+        }
+    }
     // Ruas do setor. Ordem de desenho: feitas embaixo, as que faltam por cima (nos cruzamentos aparece o que falta)
     val ordenadas = d.trechos.sortedBy { if (it.ladosPendentes() == 0) 0 else 1 }
     val marcas = mutableListOf<Marker>()

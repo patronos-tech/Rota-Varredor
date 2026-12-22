@@ -30,6 +30,7 @@ import com.example.service.ladoFeito
 import com.example.service.ladosPendentes
 import com.example.service.pontos
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -203,6 +204,156 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
     }
 
     /**
+     * Sensibilidade para o GPS dar a rua como terminada: 0 = fácil, 1 = normal, 2 = exigente.
+     * (quanto da rua precisa ser coberto, maior buraco aceito, velocidade máxima de "varrendo")
+     */
+    private val _sensibilidade = MutableStateFlow(prefs.getInt("sensibilidade", 1))
+    val sensibilidade: StateFlow<Int> = _sensibilidade.asStateFlow()
+    fun definirSensibilidade(v: Int) {
+        _sensibilidade.value = v.coerceIn(0, 2)
+        prefs.edit().putInt("sensibilidade", _sensibilidade.value).apply()
+    }
+    private fun parametrosCobertura(): Triple<Double, Double, Double> = when (_sensibilidade.value) {
+        0 -> Triple(0.75, 35.0, 1.1)
+        2 -> Triple(0.92, 15.0, 0.7)
+        else -> Triple(0.85, 25.0, 0.85)
+    }
+
+    /* ---------- Sem internet: ruas do setor guardadas no celular para desenhar o mapa ---------- */
+    private val _online = MutableStateFlow(true)
+    val online: StateFlow<Boolean> = _online.asStateFlow()
+    private val _ruasGuardadas = MutableStateFlow<List<LeitorDeFolha.Via>>(emptyList())
+    val ruasGuardadas: StateFlow<List<LeitorDeFolha.Via>> = _ruasGuardadas.asStateFlow()
+
+    private fun vigiarInternet() {
+        try {
+            val cm = app().getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            val ativa = cm.activeNetwork
+            val caps = ativa?.let { cm.getNetworkCapabilities(it) }
+            _online.value = caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    _online.value = true
+                    viewModelScope.launch { guardarRuasDosSetores() }
+                }
+                override fun onLost(network: android.net.Network) { _online.value = false }
+            })
+        } catch (e: Exception) {
+        }
+        viewModelScope.launch { delay(4000); guardarRuasDosSetores() }
+    }
+
+    private fun arquivoRuas(setorId: String) = File(File(app().filesDir, "mapa_offline").apply { mkdirs() }, "$setorId.json")
+
+    private fun carregarRuasGuardadas(setorId: String?) {
+        if (setorId == null) { _ruasGuardadas.value = emptyList(); return }
+        viewModelScope.launch {
+            _ruasGuardadas.value = withContext(Dispatchers.IO) {
+                try {
+                    val arq = arquivoRuas(setorId)
+                    if (!arq.exists()) emptyList() else {
+                        val a = JSONArray(arq.readText())
+                        (0 until a.length()).map { i ->
+                            val o = a.getJSONObject(i)
+                            val p = o.getJSONArray("p")
+                            LeitorDeFolha.Via(o.optString("n").ifBlank { null }, o.optString("t"), (0 until p.length()).map { j -> val q = p.getJSONArray(j); Ponto(q.getDouble(0), q.getDouble(1)) })
+                        }
+                    }
+                } catch (e: Exception) {
+                    emptyList()
+                }
+            }
+        }
+    }
+
+    private var guardando = false
+
+    /** Baixa (uma vez) as ruas em volta de cada setor, para o mapa funcionar sem internet. */
+    private suspend fun guardarRuasDosSetores() {
+        if (guardando || !_online.value) return
+        guardando = true
+        try {
+            for (s in repository.setoresSync()) {
+                val arq = arquivoRuas(s.id)
+                if (arq.exists() && System.currentTimeMillis() - arq.lastModified() < 60L * 24 * 3600 * 1000) continue
+                val ts = repository.trechosSync(s.id)
+                val pts = ts.flatMap { it.pontos() }.ifEmpty { listOf(carrinho(s)) }
+                val centro = Ponto(pts.map { it.lat }.average(), pts.map { it.lon }.average())
+                val raio = ((pts.maxOfOrNull { Geo.dist(centro, it) } ?: 0.0) + 600).toInt().coerceIn(800, 2500)
+                val vias = try { OsmService.viasDaRegiao(centro, raio) } catch (e: Exception) { null } ?: continue
+                if (vias.isEmpty()) continue
+                withContext(Dispatchers.IO) {
+                    val a = JSONArray()
+                    for (v in vias) {
+                        val o = JSONObject()
+                        o.put("n", v.nome ?: ""); o.put("t", v.tipo)
+                        val p = JSONArray()
+                        v.pts.forEach { q -> p.put(JSONArray().put(Math.round(q.lat * 1e6) / 1e6).put(Math.round(q.lon * 1e6) / 1e6)) }
+                        o.put("p", p)
+                        a.put(o)
+                    }
+                    arq.writeText(a.toString())
+                }
+                if (s.id == setorAtivo.value?.id) carregarRuasGuardadas(s.id)
+                delay(3000)
+            }
+        } finally {
+            guardando = false
+        }
+    }
+
+    /* ---------- Diário do GPS: cada leitura e cada decisão da varrição, para ajustar com dados reais ---------- */
+    private var diario: java.io.BufferedWriter? = null
+    private var diarioLinhas = 0
+
+    private fun pastaDiario() = File(app().filesDir, "diario").apply { mkdirs() }
+
+    /** Arquivos do diário (mais novo primeiro). */
+    fun arquivosDoDiario(): List<File> =
+        pastaDiario().listFiles { f -> f.name.endsWith(".csv") }?.sortedByDescending { it.lastModified() } ?: emptyList()
+
+    private fun abrirDiario(setorId: String) {
+        try {
+            fecharDiario()
+            // apaga diários com mais de 40 dias
+            val limite = System.currentTimeMillis() - 40L * 24 * 3600 * 1000
+            pastaDiario().listFiles()?.forEach { if (it.lastModified() < limite) it.delete() }
+            val dia = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+            val arq = File(pastaDiario(), "gps_${dia}_$setorId.csv")
+            val novo = !arq.exists()
+            diario = java.io.BufferedWriter(java.io.FileWriter(arq, true))
+            if (novo) diario?.write("hora,lat,lon,lat_gps,lon_gps,precisao_m,vel_ms,fase,rua,cobertura,evento\n")
+            registrarNoDiario(posicaoAtual.value, "inicio sensibilidade=${_sensibilidade.value} livre=${_modoLivre.value} porRua=${_porRua.value}")
+        } catch (e: Exception) {
+            diario = null
+        }
+    }
+
+    private fun registrarNoDiario(pos: PontoGps?, evento: String = "") {
+        val w = diario ?: return
+        try {
+            val ex = _execucao.value
+            val atual = ex?.let { passadaAtual(it) }
+            val cob = atual?.let { _cobertura.value[it.second.id] }
+            val pct = if (cob != null && cob.isNotEmpty()) cob.count { it == '1' } * 100 / cob.length else -1
+            val hora = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+            val rua = (atual?.second?.nomeRua ?: "").replace(",", " ")
+            w.write(
+                "$hora,${pos?.lat ?: ""},${pos?.lon ?: ""},${pos?.latBruta ?: ""},${pos?.lonBruta ?: ""}," +
+                    "${pos?.precisaoMetros ?: ""},${pos?.velocidade ?: ""},${ex?.fase ?: ""},$rua,$pct,${evento.replace(",", ";")}\n"
+            )
+            diarioLinhas++
+            if (evento.isNotEmpty() || diarioLinhas % 30 == 0) w.flush()
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun fecharDiario() {
+        try { diario?.flush(); diario?.close() } catch (e: Exception) { }
+        diario = null
+    }
+
+
      * Ordem livre: o app segue por onde a equipe anda (a próxima rua é a mais perto no sentido em que ela vai).
      * Desligado: segue a ordem calculada pelo app.
      */
@@ -288,7 +439,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         if (!simulado) {
             if (pos.precisaoMetros > 25f) return null
             val v = velocidadeMedia() ?: return null         // ainda sem dados suficientes
-            if (v > 0.85) return null                          // andando rápido: indo de um lugar a outro, não varrendo
+            if (v > parametrosCobertura().third) return null   // andando rápido: indo de um lugar a outro, não varrendo
         }
         val tol = pos.precisaoMetros.toDouble().coerceIn(10.0, 18.0)
         val fora = _foraHoje.value
@@ -322,7 +473,9 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         // Terminou de verdade? 85% da rua coberta e nenhum buraco maior que ~25 m
         val feitos = depois.count { it == '1' }
         val maiorBuraco = (depois.split('1').maxOfOrNull { it.length } ?: 0) * passo
-        if (_concluirSozinho.value && feitos >= Math.ceil(n * 0.85) && maiorBuraco <= maxOf(25.0, passo * 1.01)) {
+        val (fracao, buraco, _) = parametrosCobertura()
+        if (_concluirSozinho.value && feitos >= Math.ceil(n * fracao) && maiorBuraco <= maxOf(buraco, passo * 1.01)) {
+            registrarNoDiario(pos, "gps_terminou ${t.nomeRua.replace(",", " ")} ${feitos * 100 / n}%")
             concluidasGps.add(t.id)
             salvarCobertura(_cobertura.value + (t.id to "1".repeat(n)), forcar = true)
             val atualId = passadaAtual(ex)?.second?.id
@@ -411,7 +564,9 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
             localizarCarrinhos()
             completarAltitudes()
         }
-        _execucao.value?.let { _setorIdSelecionado.value = it.setorId }
+        _execucao.value?.let { _setorIdSelecionado.value = it.setorId; abrirDiario(it.setorId) }
+        vigiarInternet()
+        viewModelScope.launch { setorAtivo.collect { s -> carregarRuasGuardadas(s?.id) } }
         viewModelScope.launch { posicaoAtual.filterNotNull().collect { acompanhar(it) } }
     }
 
@@ -1123,6 +1278,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
     /** "Já está feita": marca a rua como varrida hoje e tira da rota. */
     fun marcarFeita(t: TrechoEntity, feita: Boolean = true) {
         _ruaTocada.value = null
+        registrarNoDiario(posicaoAtual.value, (if (feita) "marcou_feita " else "desmarcou ") + t.nomeRua.replace(",", " "))
         val s = setorAtivo.value ?: return
         viewModelScope.launch {
             novoDiaSeNecessario(s)
@@ -1136,6 +1292,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
     /** "Não vou fazer hoje" (ou desfazer). */
     fun foraDeHoje(t: TrechoEntity, fora: Boolean = true) {
         _ruaTocada.value = null
+        registrarNoDiario(posicaoAtual.value, (if (fora) "pulou " else "voltou ") + t.nomeRua.replace(",", " "))
         salvarForaHoje(if (fora) _foraHoje.value + t.id else _foraHoje.value - t.id)
         if (_execucao.value != null) {
             if (fora) replanejarResto(t.id, "${t.nomeRua}: fora da rota de hoje.")
@@ -1362,6 +1519,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
             }
             _modoMapa.value = ModoMapa.VER
             _execucao.value = ExecucaoRota(setorId = s.id, plano = seq, porRua = rua)
+            abrirDiario(s.id)
             limparDeteccao()
             salvarExecucao()
             vibrar(80)
@@ -1411,6 +1569,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         }
         // O que o GPS viu a equipe varrer
         val varrendoEm = registrarCobertura(ex, pos, p)
+        registrarNoDiario(pos, if (varrendoEm != null) "varrendo ${trechos.value.find { it.id == varrendoEm }?.nomeRua?.replace(",", " ") ?: ""}" else "")
         if (_execucao.value !== ex) return     // a rua foi concluída agora; o resto já foi atualizado
         val atual0 = passadaAtual(ex)
         // Ordem livre: se estão varrendo outra rua que falta, o app passa a acompanhar essa
@@ -1517,6 +1676,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         val ex = _execucao.value ?: return
         val atual = passadaAtual(ex)
         val pos = posicaoAtual.value
+        if (!auto) registrarNoDiario(pos, "botao_terminei ${atual?.second?.nomeRua?.replace(",", " ") ?: ""}")
         if (atual != null) {
             val (p, t) = atual
             val inicio = ex.inicioPassada
@@ -1618,6 +1778,8 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
             if (emPausa.value) repository.retomarPausa(ex.setorId)
             repository.salvarHistorico(h)
         }
+        registrarNoDiario(posicaoAtual.value, if (chegou) "fim_entregou_carrinho" else "fim_encerrou")
+        fecharDiario()
         _execucao.value = null
         prefs.edit().remove("execucao").apply()
         _resultado.value = h

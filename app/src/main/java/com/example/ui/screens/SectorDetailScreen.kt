@@ -66,6 +66,7 @@ fun SectorDetailScreen(
     val porRua by viewModel.porRua.collectAsState()
     val estiloMapa by viewModel.estiloMapa.collectAsState()
     val modoLivre by viewModel.modoLivre.collectAsState()
+    val sensib by viewModel.sensibilidade.collectAsState()
     val context = LocalContext.current
 
     var folhaAberta by remember { mutableStateOf<String?>(null) }
@@ -278,6 +279,22 @@ fun SectorDetailScreen(
                     LinhaChave("Próxima rua por onde eu ando", "Ligado: o app segue vocês. Desligado: segue a ordem do app.", modoLivre) { viewModel.alternarModoLivre(it) }
                     LinhaChave("Mapa claro (outro fundo)", "Fundo de mapa mais claro. Desligado: OpenStreetMap comum.", estiloMapa == "limpo") { viewModel.alternarMapaLimpo(it) }
                     LinhaChave("Terminar a rua sozinho pelo GPS", "Só quando passarem pela rua toda. Desligado: só pelo botão.", auto) { viewModel.alternarConcluirSozinho(it) }
+                    if (auto) {
+                        Text("Quanto o GPS exige para dar a rua como feita:", color = RV.TextoSuave, fontSize = 12.5.sp, modifier = Modifier.padding(top = 4.dp, bottom = 6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            EscolhaLados("Fácil", sensib == 0, Modifier.weight(1f)) { viewModel.definirSensibilidade(0) }
+                            EscolhaLados("Normal", sensib == 1, Modifier.weight(1f)) { viewModel.definirSensibilidade(1) }
+                            EscolhaLados("Exigente", sensib == 2, Modifier.weight(1f)) { viewModel.definirSensibilidade(2) }
+                        }
+                        Text(
+                            when (sensib) {
+                                0 -> "Fácil: basta passar por 3/4 da rua. Use se as ruas não ficam verdes depois de varridas."
+                                2 -> "Exigente: precisa passar por quase toda a rua. Use se ruas ficam verdes sem ter terminado."
+                                else -> "Normal: precisa passar por 85% da rua, sem pular um pedaço grande."
+                            },
+                            color = RV.TextoSuave, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
+                        )
+                    }
                     LinhaChave("Modo teste", "Para treinar sem sair de casa. Deixe desligado na rua.", simulador) { viewModel.alternarModoSimulador(it) }
 
                     SeparadorAjustes("Trechos")

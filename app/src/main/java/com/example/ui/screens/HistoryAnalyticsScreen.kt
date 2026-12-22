@@ -30,6 +30,8 @@ fun HistoryAnalyticsScreen(viewModel: RotaVarredorViewModel, modifier: Modifier 
     val ruas by viewModel.estatisticasRuas.collectAsState()
     val ritmo by viewModel.ritmoVarrer.collectAsState()
     val setor by viewModel.setorAtivo.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val diarios = remember(sessoes.size) { viewModel.arquivosDoDiario().take(6) }
 
     val lentas = remember(ruas) {
         ruas.filter { it.tempoMedioSegundos > 0 && it.distanciaMediaMetros > 20 }
@@ -64,6 +66,30 @@ fun HistoryAnalyticsScreen(viewModel: RotaVarredorViewModel, modifier: Modifier 
                     else "Calculado pelas suas últimas ruas varridas. Quanto mais você usa, mais certa fica a previsão.",
                     color = RV.TextoSuave, fontSize = 12.5.sp, lineHeight = 17.sp
                 )
+            }
+        }
+
+        // Diário do GPS: para mandar e ajustar a sensibilidade com dados reais
+        if (diarios.isNotEmpty()) {
+            item {
+                CartaoRV {
+                    TituloCartao(Icons.Filled.Share, "Diário do GPS", "Mande para o Claude ajustar quando a rua fica verde")
+                    Spacer(Modifier.height(8.dp))
+                    diarios.forEach { arq ->
+                        val partes = arq.nameWithoutExtension.removePrefix("gps_").split("_")
+                        val dia = partes.getOrNull(0)?.split("-")?.let { if (it.size == 3) "${it[2]}/${it[1]}" else null } ?: ""
+                        val setorNome = partes.drop(1).joinToString("_").takeLast(4)
+                        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("$dia · setor $setorNome", color = RV.Branco, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Text("${(arq.length() / 1024).coerceAtLeast(1)} KB", color = RV.TextoSuave, fontSize = 12.sp)
+                            }
+                            BotaoContorno("Enviar", Icons.Filled.Share, Modifier.width(120.dp), cor = RV.LaranjaClaro, altura = 42.dp) {
+                                enviarArquivo(context, arq, "Diário do GPS · Rota Varredor · $dia setor $setorNome")
+                            }
+                        }
+                    }
+                }
             }
         }
 

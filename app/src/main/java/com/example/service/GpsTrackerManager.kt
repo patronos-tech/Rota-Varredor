@@ -108,7 +108,9 @@ class GpsTrackerManager(private val context: Context) {
             lon = lon,
             precisaoMetros = location.accuracy,
             rumo = if (location.hasBearing() && location.hasSpeed() && location.speed > 0.8f) location.bearing else null,
-            velocidade = if (location.hasSpeed()) location.speed else null
+            velocidade = if (location.hasSpeed()) location.speed else null,
+            latBruta = location.latitude,
+            lonBruta = location.longitude
         )
     }
 

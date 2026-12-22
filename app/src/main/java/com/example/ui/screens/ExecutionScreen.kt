@@ -74,6 +74,8 @@ fun ExecutionScreen(
     val simulador by viewModel.modoSimulador.collectAsState()
     val estiloMapa by viewModel.estiloMapa.collectAsState()
     val cobertura by viewModel.cobertura.collectAsState()
+    val online by viewModel.online.collectAsState()
+    val ruasGuardadas by viewModel.ruasGuardadas.collectAsState()
 
     var seguir by remember { mutableStateOf(true) }
     var enquadrar by remember { mutableIntStateOf(0) }
@@ -130,7 +132,8 @@ fun ExecutionScreen(
         foraHoje = foraHoje,
         atualId = atual?.second?.id,
         estilo = estiloMapa,
-        cobertura = cobertura
+        cobertura = cobertura,
+        ruasBase = if (!online) ruasGuardadas else null
     )
     // Contagem para a legenda do mapa
     val nFeitas = trechos.count { it.ladosPendentes() == 0 }
@@ -167,6 +170,7 @@ fun ExecutionScreen(
                 }
                 if (modo == ModoMapa.VER) OndeEstou(onde, pos)
                 if (simulador) PilulaMapa("MODO TESTE", null)
+                if (!online) PilulaMapa(if (ruasGuardadas.isNotEmpty()) "Sem internet · mapa guardado" else "Sem internet", Icons.Filled.CloudOff)
             }
             // Botões do mapa, grandes, do lado direito
             Column(
@@ -300,7 +304,13 @@ fun ExecutionScreen(
                     NumeroRV("${h.trechosCompletados}/${h.totalTrechos}", "feitas", modifier = Modifier.weight(1f))
                 }
             },
-            confirmButton = { BotaoLaranja("OK", altura = 50.dp, modifier = Modifier.width(120.dp)) { viewModel.fecharResultado() } }
+            confirmButton = { BotaoLaranja("OK", altura = 50.dp, modifier = Modifier.width(120.dp)) { viewModel.fecharResultado() } },
+            dismissButton = {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                viewModel.arquivosDoDiario().firstOrNull()?.let { arq ->
+                    TextButton(onClick = { enviarArquivo(ctx, arq, "Diário do GPS · Rota Varredor · ${arq.nameWithoutExtension}") }) { Text("Enviar GPS do dia") }
+                }
+            }
         )
     }
 }
