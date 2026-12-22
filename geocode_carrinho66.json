@@ -1,0 +1,50 @@
+{
+ "Rua Luís Mateus, 900, São Paulo": [
+  {
+   "lat": -23.5507923,
+   "lon": -46.4256101,
+   "nome": "900, Rua Luís Mateus, VIla Cosmopolita, José Bonifácio, São Paulo, Região Sudeste, 08420-585, Brasil",
+   "tipo": "house"
+  }
+ ],
+ "Rua Luis Mateus 900, José Bonifácio, São Paulo": [
+  {
+   "lat": -23.5507923,
+   "lon": -46.4256101,
+   "nome": "900, Rua Luís Mateus, VIla Cosmopolita, José Bonifácio, São Paulo, Região Sudeste, 08420-585, Brasil",
+   "tipo": "house"
+  }
+ ],
+ "Rua Luís Mateus, São Paulo": [
+  {
+   "lat": -23.5572472,
+   "lon": -46.422611,
+   "nome": "Rua Luís Mateus, VIla Cosmopolita, Guaianases, São Paulo, Região Sudeste, 08420-585, Brasil",
+   "tipo": "secondary"
+  },
+  {
+   "lat": -23.5451032,
+   "lon": -46.4255323,
+   "nome": "Rua Luís Mateus, Jardim São Pedro, José Bonifácio, São Paulo, Região Sudeste, 08420-495, Brasil",
+   "tipo": "secondary"
+  },
+  {
+   "lat": -23.5637061,
+   "lon": -46.4170437,
+   "nome": "Rua Luís Mateus, Jardim Áurea, Cidade Tiradentes, São Paulo, Região Sudeste, 08421-035, Brasil",
+   "tipo": "secondary"
+  },
+  {
+   "lat": -23.5482387,
+   "lon": -46.4263184,
+   "nome": "Rua Luís Mateus, Jardim São Pedro, José Bonifácio, São Paulo, Região Sudeste, 08420-690, Brasil",
+   "tipo": "secondary"
+  },
+  {
+   "lat": -23.5495402,
+   "lon": -46.4259014,
+   "nome": "Rua Luís Mateus, Jardim São Pedro, José Bonifácio, São Paulo, Região Sudeste, 08420-585, Brasil",
+   "tipo": "secondary"
+  }
+ ]
+}
