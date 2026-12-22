@@ -353,7 +353,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         diario = null
     }
 
-
+    /**
      * Ordem livre: o app segue por onde a equipe anda (a próxima rua é a mais perto no sentido em que ela vai).
      * Desligado: segue a ordem calculada pelo app.
      */
