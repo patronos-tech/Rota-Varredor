@@ -403,6 +403,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
     init {
         viewModelScope.launch {
             repository.inicializarSeNecessario()
+            repository.adicionarSetoresQueFaltam(prefs.getStringSet("setores_apagados", emptySet())!!.toSet())
             carregarTrechosIniciais()
             localizarCarrinhos()
             completarAltitudes()
@@ -435,8 +436,13 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
                 achou = true
                 val atuais = repository.trechosSync(codigo)
                 val mexeu = prefs.getBoolean("editou_$codigo", false)
-                if (forcar != null || atuais.isEmpty() || !mexeu) {
-                    val lt = so.getJSONArray("trechos")
+                val lt = so.getJSONArray("trechos")
+                // Só troca os trechos se os da folha mudaram (não perde o progresso dos outros setores)
+                val assinatura = lt.toString().hashCode()
+                val antes = prefs.getInt("assinatura_$codigo", 0)
+                val iguais = antes == assinatura || (antes == 0 && atuais.size == lt.length())
+                if (antes != assinatura) prefs.edit().putInt("assinatura_$codigo", assinatura).apply()
+                if (forcar != null || atuais.isEmpty() || (!mexeu && !iguais)) {
                     val novos = (0 until lt.length()).mapNotNull { k ->
                         val to = lt.getJSONObject(k)
                         val pa = to.getJSONArray("pts")
@@ -917,6 +923,7 @@ class RotaVarredorViewModel(application: Application) : AndroidViewModel(applica
         val s = setorAtivo.value ?: return
         if (_execucao.value != null) return avisar("Encerre a varrição antes.")
         if (todosSetores.value.size < 2) return avisar("Precisa ter pelo menos um setor.")
+        prefs.edit().putStringSet("setores_apagados", prefs.getStringSet("setores_apagados", emptySet())!!.toSet() + s.id).apply()
         viewModelScope.launch {
             repository.apagarSetor(s.id)
             todosSetores.value.firstOrNull { it.id != s.id }?.let { selecionarSetor(it.id) }

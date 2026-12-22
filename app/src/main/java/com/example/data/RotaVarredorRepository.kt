@@ -24,6 +24,7 @@ class RotaVarredorRepository(private val db: AppDatabase) {
     companion object {
         const val SETOR_0091 = "IQ20304VJ0091"
         const val SETOR_0033 = "IQ20302VJ0033"
+        const val SETOR_0066 = "IQ20303VJ0066"
 
         /** Setores das folhas da Prefeitura (plano 01/12/2026 a 30/11/2027). */
         fun setoresIniciais(): List<SetorEntity> = listOf(
@@ -54,12 +55,33 @@ class RotaVarredorRepository(private val db: AppDatabase) {
                 validade = "01/12/2026 a 30/11/2027",
                 enderecoCarrinho = "Rua Charles Manguin, 1, Jardim Marília, São Paulo, 03579-150",
                 folhas = "folha_0033_mapa,folha_0033_ficha"
+            ),
+            SetorEntity(
+                id = SETOR_0066, codigo = SETOR_0066,
+                nome = "Setor IQ20303VJ0066",
+                descricao = "Varrição manual de sarjetas · José Bonifácio",
+                pontoRetiradaLat = -23.5507923, pontoRetiradaLon = -46.4256101,
+                pontoRetiradaNome = "R. Luís Mateus, 900",
+                pontoDevolucaoLat = -23.5507923, pontoDevolucaoLon = -46.4256101,
+                pontoDevolucaoNome = "R. Luís Mateus, 900",
+                dataCriacao = 3L,
+                diasSemana = "2,5", periodo = "", subprefeitura = "Itaquera",
+                enderecoCarrinho = "Rua Luís Mateus, 900, José Bonifácio, São Paulo",
+                geocodificado = true,
+                folhas = "folha_0066_mapa"
             )
         )
     }
 
     suspend fun inicializarSeNecessario() = withContext(Dispatchers.IO) {
         if (db.setorDao().contar() == 0) db.setorDao().insertSetores(setoresIniciais())
+    }
+
+    /** Setores novos que chegaram numa atualização do app (não volta os que a pessoa apagou). */
+    suspend fun adicionarSetoresQueFaltam(apagados: Set<String>) = withContext(Dispatchers.IO) {
+        setoresIniciais().forEach { s ->
+            if (s.id !in apagados && db.setorDao().getSetorById(s.id) == null) db.setorDao().insertSetor(s)
+        }
     }
 
     suspend fun salvarSetor(setor: SetorEntity) = withContext(Dispatchers.IO) {

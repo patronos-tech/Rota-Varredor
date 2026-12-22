@@ -28,6 +28,7 @@ fun folhaRecurso(nome: String): Int? = when (nome.trim()) {
     "folha_0091_ficha" -> R.drawable.folha_0091_ficha
     "folha_0033_mapa" -> R.drawable.folha_0033_mapa
     "folha_0033_ficha" -> R.drawable.folha_0033_ficha
+    "folha_0066_mapa" -> R.drawable.folha_0066_mapa
     else -> null
 }
 
